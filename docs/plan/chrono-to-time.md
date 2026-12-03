@@ -1,6 +1,6 @@
 # chrono to time
 
-Status: decided by the user (chrono-20261203), in progress on the 0.0.10 line. `deny.toml` ignores RUSTSEC-2026-0543 (chrono unmaintained, every version, no fixed release) until chrono has left the lock.
+Status: decided by the user (chrono-20261203), done on the 0.0.10 line. chrono is no longer in the lock, and `deny.toml` ignores no advisory.
 
 ## 1. Choice
 
