@@ -1,8 +1,6 @@
 //! Maintenance windows: when an install may start.
 
-use chrono::{Datelike, Timelike};
-
-use crate::stamp::{Instant, Span};
+use crate::stamp::{self, Instant, Span};
 
 use super::*;
 
@@ -60,10 +58,10 @@ pub(super) fn minutes_of_day(clock: &str) -> Option<u32> {
 #[must_use]
 pub fn last_crossing(clock: &str, now: Instant) -> Option<Instant> {
     let minutes = minutes_of_day(clock)?;
-    let face = now
-        .date_naive()
-        .and_hms_opt(minutes / 60, minutes % 60, 0)?
-        .and_utc();
+    let hour = u8::try_from(minutes / 60).ok()?;
+    let minute = u8::try_from(minutes % 60).ok()?;
+    let now = stamp::utc(now);
+    let face = now.replace_time(time::Time::from_hms(hour, minute, 0).ok()?);
     Some(if face <= now {
         face
     } else {
@@ -87,7 +85,10 @@ pub(super) fn day_index(day: &str) -> Option<u32> {
 
 /// Minutes into the UTC week (Monday 00:00 = 0) for `now`.
 pub(super) fn minutes_of_week(now: Instant) -> u32 {
-    now.weekday().num_days_from_monday() * 1440 + now.hour() * 60 + now.minute()
+    let now = stamp::utc(now);
+    u32::from(now.weekday().number_days_from_monday()) * 1440
+        + u32::from(now.hour()) * 60
+        + u32::from(now.minute())
 }
 
 pub(super) const WEEK_MINUTES: u32 = 7 * 1440;

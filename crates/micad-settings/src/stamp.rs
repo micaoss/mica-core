@@ -5,84 +5,107 @@
 //! Each format lives here once, so the bytes on a wire are pinned by this
 //! module's tests rather than by each call site.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use time::format_description::well_known::Rfc3339;
+use time::macros::format_description;
+use time::{OffsetDateTime, UtcOffset};
 
 /// An instant, always in UTC.
-pub type Instant = DateTime<Utc>;
+pub type Instant = OffsetDateTime;
 
 /// A span between two instants.
-pub type Span = chrono::Duration;
+pub type Span = time::Duration;
 
 /// Now, from the system clock.
 #[must_use]
 pub fn now() -> Instant {
-    Utc::now()
+    OffsetDateTime::now_utc()
 }
 
 /// The instant `seconds` after the Unix epoch, or `None` out of range.
 #[must_use]
 pub fn from_unix(seconds: i64) -> Option<Instant> {
-    DateTime::from_timestamp(seconds, 0)
+    OffsetDateTime::from_unix_timestamp(seconds).ok()
 }
 
 /// Whole seconds since the Unix epoch.
 #[must_use]
 pub fn unix(at: Instant) -> i64 {
-    at.timestamp()
+    at.unix_timestamp()
 }
 
 /// Microseconds since the Unix epoch.
 #[must_use]
 pub fn unix_micros(at: Instant) -> i64 {
-    at.timestamp_micros()
+    i64::try_from(at.unix_timestamp_nanos().div_euclid(1_000)).unwrap_or(i64::MAX)
 }
 
 /// RFC 3339 in whole seconds with `Z`, the fraction truncated:
 /// `2026-11-17T14:04:18Z`.
 #[must_use]
 pub fn rfc3339_secs(at: Instant) -> String {
-    at.to_rfc3339_opts(SecondsFormat::Secs, true)
+    utc(at)
+        .format(format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second]Z"
+        ))
+        .unwrap_or_default()
 }
 
 /// RFC 3339 with exactly three fraction digits, truncated, and `Z`:
 /// `2026-11-17T14:04:18.403Z`.
 #[must_use]
 pub fn rfc3339_millis(at: Instant) -> String {
-    at.to_rfc3339_opts(SecondsFormat::Millis, true)
+    utc(at)
+        .format(format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+        ))
+        .unwrap_or_default()
 }
 
 /// The HTTP date (RFC 9110's IMF-fixdate, after RFC 1123):
 /// `Tue, 17 Nov 2026 14:04:18 GMT`.
 #[must_use]
 pub fn http_date(at: Instant) -> String {
-    at.format("%a, %d %b %Y %H:%M:%S GMT").to_string()
+    utc(at)
+        .format(format_description!(
+            "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+        ))
+        .unwrap_or_default()
 }
 
 /// The basic ISO 8601 form a file name carries: `20261117T140418Z`.
 #[must_use]
 pub fn basic(at: Instant) -> String {
-    at.format("%Y%m%dT%H%M%SZ").to_string()
+    utc(at)
+        .format(format_description!(
+            "[year][month][day]T[hour][minute][second]Z"
+        ))
+        .unwrap_or_default()
 }
 
 /// The clock face `HH:MM` of `at`.
 #[must_use]
 pub fn clock_face(at: Instant) -> String {
-    at.format("%H:%M").to_string()
+    utc(at)
+        .format(format_description!("[hour]:[minute]"))
+        .unwrap_or_default()
 }
 
 /// An RFC 3339 time with any offset, as the instant it names; `None` when
 /// the text is not RFC 3339.
 #[must_use]
 pub fn parse_rfc3339(text: &str) -> Option<Instant> {
-    DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
+    OffsetDateTime::parse(text, &Rfc3339).ok().map(utc)
 }
 
 /// Whole seconds in `span`, toward zero.
 #[must_use]
 pub fn whole_seconds(span: Span) -> i64 {
-    span.num_seconds()
+    span.whole_seconds()
+}
+
+/// `at` on the UTC calendar.
+pub(crate) fn utc(at: Instant) -> Instant {
+    at.to_offset(UtcOffset::UTC)
 }
 
 #[cfg(test)]

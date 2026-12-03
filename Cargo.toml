@@ -28,6 +28,7 @@ mica-fs = { path = "crates/mica-fs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
+time = { version = "0.3.55", default-features = false, features = ["std", "formatting", "parsing", "macros"] }
 thiserror = "2"
 anyhow = "1"
 async-trait = "0.1"
@@ -41,7 +42,6 @@ tracing = "0.1"
 # closely without a new image.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tempfile = "3"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", features = ["derive"] }
 hex = "0.4"
 # The one crypto library: digests, HMAC, randomness, Ed25519 and rustls's provider.

@@ -10,9 +10,8 @@ workspace = true
 
 [dependencies]
 # `stamp` formats every time on a wire (the audit ring's included) for
-# micad and mica-apid; both binaries already link chrono.
+# micad and mica-apid; both binaries already link time.
 argon2 = { workspace = true }
-chrono = { workspace = true }
 aws-lc-rs = { workspace = true }
 base64 = { workspace = true }
 mica-fs = { workspace = true }
@@ -20,6 +19,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 thiserror = { workspace = true }
+time = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
