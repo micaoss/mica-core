@@ -169,7 +169,7 @@
         "storage": "ubi",
         "ubi": {
           "mtd": "ubi",
-          "storeReserve": 60817408
+          "storeReserve": 62914560
         }
       }
     },
