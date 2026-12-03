@@ -1,7 +1,7 @@
 {
   "package": "micad",
-  "version": "0.0.9",
-  "sourceDateEpoch": 1794726000,
+  "version": "0.0.10",
+  "sourceDateEpoch": 1796256000,
   "features": ["micad"],
   "needs": [],
   "root": { "min": 1 }
