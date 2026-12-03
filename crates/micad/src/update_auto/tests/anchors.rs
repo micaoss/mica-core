@@ -1,6 +1,6 @@
 //! When a check runs: anchors, intervals and the cadence seam.
 
-use chrono::Duration as Wall;
+use micad_settings::stamp::Span as Wall;
 
 use super::*;
 

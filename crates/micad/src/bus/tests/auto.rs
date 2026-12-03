@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
+use micad_settings::stamp::{self, Span};
 
 /// The served-object hop, and nothing else. See [`ServedDaemon`].
 pub(super) struct TestServed(pub(super) Arc<MicadService>);
@@ -233,17 +234,11 @@ pub(super) fn synchronized_evidence() -> crate::time_status::TimesyncEvidence {
 /// when `open`. Two hours either side, so the verdict does not depend on
 /// the minute the suite runs in.
 pub(super) fn auto_document(open: bool, reboot_policy: &str) -> String {
-    let face = |offset: chrono::Duration| (chrono::Utc::now() + offset).format("%H:%M").to_string();
+    let face = |offset: Span| stamp::clock_face(stamp::now() + offset);
     let (start, end) = if open {
-        (
-            face(-chrono::Duration::hours(2)),
-            face(chrono::Duration::hours(2)),
-        )
+        (face(-Span::hours(2)), face(Span::hours(2)))
     } else {
-        (
-            face(chrono::Duration::hours(2)),
-            face(chrono::Duration::hours(4)),
-        )
+        (face(Span::hours(2)), face(Span::hours(4)))
     };
     format!(
         r#"{{"policy": "auto", "checkIntervalMinutes": 60,

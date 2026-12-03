@@ -4,7 +4,6 @@ use crate::deployment::Status;
 use crate::update_codes::{self, CodedReason};
 use crate::update_policy::{self, EffectivePolicy, GateVerdict, Selection};
 use anyhow::Result;
-use chrono::{SecondsFormat, Utc};
 use micad_settings::configuration;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -70,7 +69,7 @@ impl UpdateLifecycle {
                  recorded as `unknown`"
             );
         }
-        let now = Utc::now();
+        let now = stamp::now();
         let mut machine = self.machine.lock().await;
         match &mut machine.deferred {
             Some(existing) if existing.reason == code => {
@@ -128,7 +127,7 @@ impl UpdateLifecycle {
     /// Why an install must not start right now (maintenance window / policy
     /// file), or `None`. Consulted by the bus layer's `InstallUpdate`.
     pub fn install_refusal(&self) -> Option<String> {
-        update_policy::install_refusal(&self.policy.load(), Utc::now())
+        update_policy::install_refusal(&self.policy.load(), stamp::now())
     }
 
     /// Arm the administrative reboot-gate override for `seconds`, bounded by
@@ -147,7 +146,7 @@ impl UpdateLifecycle {
             )));
         }
         let record = OverrideRecord {
-            expires_at: Utc::now() + chrono::Duration::seconds(seconds as i64),
+            expires_at: stamp::now() + stamp::Span::seconds(seconds as i64),
             requested_by: sender.to_string(),
         };
         // The one log line that must exist for the audit trail: who disarmed
@@ -155,11 +154,11 @@ impl UpdateLifecycle {
         tracing::warn!(
             sender,
             seconds,
-            until = %record.expires_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+            until = %stamp::rfc3339_secs(record.expires_at),
             "safe-to-reboot gate override armed"
         );
         let rendered = json!({
-            "until": record.expires_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+            "until": stamp::rfc3339_secs(record.expires_at),
             "requestedBy": record.requested_by,
         });
         self.machine.lock().await.override_record = Some(record);
@@ -207,14 +206,14 @@ impl UpdateLifecycle {
 pub(super) fn prune_override(record: &mut Option<OverrideRecord>) {
     if record
         .as_ref()
-        .is_some_and(|active| active.expires_at <= Utc::now())
+        .is_some_and(|active| active.expires_at <= stamp::now())
     {
         *record = None;
     }
 }
 
 pub(super) fn now_rfc3339() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+    stamp::rfc3339_secs(stamp::now())
 }
 
 /// The selection an acquisition runs against, or the failure that says the

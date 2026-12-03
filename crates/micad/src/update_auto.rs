@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use micad_settings::stamp;
 
 use micad_settings::{UPDATE_CHECK_EVENT, UPDATE_FETCH_EVENT, UPDATE_INSTALL_EVENT};
 
@@ -111,8 +111,8 @@ pub trait Cadence: Send + Sync {
     /// the clock is set, and a time of day cannot be answered without it.
     /// Read only after [`ClockTrust::believed`], so a device that does not
     /// believe its clock never schedules on one.
-    fn wall(&self) -> chrono::DateTime<Utc> {
-        Utc::now()
+    fn wall(&self) -> stamp::Instant {
+        stamp::now()
     }
 }
 
@@ -140,7 +140,7 @@ pub struct AutoDriver {
     /// down does not fire at boot -- a device rebooting hourly under a daily
     /// anchor would otherwise check hourly, which is what the interval
     /// already guards against.
-    anchor_floor: chrono::DateTime<Utc>,
+    anchor_floor: stamp::Instant,
     stage: Stage,
 }
 
@@ -219,7 +219,7 @@ impl AutoDriver {
     /// a device whose clock never synchronises must keep discovering updates,
     /// which is the same reason checks and fetches are unaffected by the
     /// clock gate that stops installs.
-    async fn anchored_crossing(&self, loaded: &LoadedPolicy) -> Option<chrono::DateTime<Utc>> {
+    async fn anchored_crossing(&self, loaded: &LoadedPolicy) -> Option<stamp::Instant> {
         let anchor = loaded.auto_check_at()?;
         if !self.routes.clock().await.believed() {
             return None;
@@ -335,7 +335,7 @@ impl AutoDriver {
         }
         // The same refusal `InstallUpdate` answers an operator with: the
         // maintenance window, which `auto` requires the document to name.
-        if let Some(reason) = update_policy::install_refusal(loaded, Utc::now()) {
+        if let Some(reason) = update_policy::install_refusal(loaded, stamp::now()) {
             self.defer(update_codes::DEFER_OUTSIDE_WINDOW, &reason)
                 .await;
             return;
@@ -470,7 +470,7 @@ impl AutoDriver {
             self.stage = Stage::Idle;
             return;
         }
-        if let Some(reason) = update_policy::install_refusal(loaded, Utc::now()) {
+        if let Some(reason) = update_policy::install_refusal(loaded, stamp::now()) {
             self.defer(update_codes::DEFER_OUTSIDE_WINDOW, &reason)
                 .await;
             return;
@@ -518,7 +518,7 @@ pub struct TestCadence {
     /// The wall clock the anchor reads, moved on its own: an interval and a
     /// time of day are different questions, and a test says so by answering
     /// them separately.
-    wall: std::sync::Mutex<chrono::DateTime<Utc>>,
+    wall: std::sync::Mutex<stamp::Instant>,
 }
 
 #[cfg(test)]
@@ -527,12 +527,12 @@ impl TestCadence {
         Arc::new(Self {
             base: Instant::now(),
             offset: std::sync::Mutex::new(Duration::ZERO),
-            wall: std::sync::Mutex::new(Utc::now()),
+            wall: std::sync::Mutex::new(stamp::now()),
         })
     }
 
     /// Move the driver's notion of the time of day forward by `by`.
-    pub fn advance_wall(&self, by: chrono::Duration) {
+    pub fn advance_wall(&self, by: stamp::Span) {
         let mut wall = self.wall.lock().expect("cadence wall");
         *wall += by;
     }
@@ -554,7 +554,7 @@ impl Cadence for TestCadence {
         self.base + *self.offset.lock().expect("cadence offset")
     }
 
-    fn wall(&self) -> chrono::DateTime<Utc> {
+    fn wall(&self) -> stamp::Instant {
         *self.wall.lock().expect("cadence wall")
     }
 }

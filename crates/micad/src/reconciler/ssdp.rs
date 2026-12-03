@@ -582,9 +582,7 @@ fn serve(
         if !limit.allow(*searcher.ip(), Instant::now()) {
             continue;
         }
-        let date = chrono::Utc::now()
-            .format("%a, %d %b %Y %H:%M:%S GMT")
-            .to_string();
+        let date = micad_settings::stamp::http_date(micad_settings::stamp::now());
         for (st, usn) in current.answers(&st) {
             send(
                 &response(&current, &st, &usn, address, boot_id, &date),

@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use micad_settings::stamp;
 use serde_json::Value;
 
 use micad_settings::configuration::{self, BakedUpdate};
@@ -191,7 +191,7 @@ pub fn fetch_refusal(loaded: &LoadedPolicy) -> Option<CodedReason> {
 ///
 /// Only the maintenance window gates installs: the bundle is already local
 /// and verified, so network mode has nothing left to protect.
-pub fn install_refusal(loaded: &LoadedPolicy, now: DateTime<Utc>) -> Option<String> {
+pub fn install_refusal(loaded: &LoadedPolicy, now: stamp::Instant) -> Option<String> {
     if let Some(error) = &loaded.error {
         return Some(format!("update policy file is invalid ({error})"));
     }
@@ -274,7 +274,6 @@ pub fn evaluate_gate(
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
     use micad_settings::configuration::{
         MaintenanceWindow, OVERRIDE_CEILING_SECONDS, UpdatesDocument,
     };
@@ -282,11 +281,9 @@ mod tests {
 
     use super::*;
 
-    fn at(weekday_iso: &str) -> DateTime<Utc> {
+    fn at(weekday_iso: &str) -> stamp::Instant {
         // 2026-09-07 is a Monday; offsets below pick the weekday/time.
-        DateTime::parse_from_rfc3339(weekday_iso)
-            .expect("test instant")
-            .with_timezone(&Utc)
+        stamp::parse_rfc3339(weekday_iso).expect("test instant")
     }
 
     fn window(days: &[&str], start: &str, end: &str) -> MaintenanceWindow {
@@ -364,7 +361,7 @@ mod tests {
         assert!(refusal.text.contains("invalid"));
         assert_eq!(refusal.code, update_codes::REFUSED_POLICY_INVALID);
         assert!(fetch_refusal(&loaded).is_some());
-        assert!(install_refusal(&loaded, Utc::now()).is_some());
+        assert!(install_refusal(&loaded, stamp::now()).is_some());
         // And the selection is unknown rather than the baked default: this is
         // the whole rule, so it is asserted here and not only in the library.
         assert!(loaded.policy.selection.is_none());
@@ -452,7 +449,7 @@ mod tests {
     #[test]
     fn no_windows_means_installs_run_any_time() {
         assert_eq!(
-            install_refusal(&loaded(with_url("http://mirror/tuf")), Utc::now()),
+            install_refusal(&loaded(with_url("http://mirror/tuf")), stamp::now()),
             None
         );
     }
@@ -509,10 +506,8 @@ mod tests {
         )];
         let loaded = loaded(policy);
         for day in 7..14 {
-            let now = Utc
-                .with_ymd_and_hms(2026, 9, day, 3, 0, 0)
-                .single()
-                .expect("valid date");
+            let now =
+                stamp::parse_rfc3339(&format!("2026-09-{day:02}T03:00:00Z")).expect("valid date");
             assert_eq!(install_refusal(&loaded, now), None, "day {day}");
         }
     }

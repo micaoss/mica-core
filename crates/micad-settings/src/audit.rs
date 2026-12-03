@@ -74,7 +74,7 @@ pub const REQUESTED: &str = "requested";
 #[must_use]
 pub fn audit_line(event: &str, outcome: &str, source: &str, actor: &str) -> String {
     serde_json::json!({
-        "ts": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "ts": crate::stamp::rfc3339_secs(crate::stamp::now()),
         "event": event,
         "outcome": outcome,
         "source": source,

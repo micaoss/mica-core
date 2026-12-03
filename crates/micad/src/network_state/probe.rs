@@ -117,7 +117,7 @@ impl DnsProbe {
             name: self.name.clone(),
             latency_ms: ok
                 .then(|| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)),
-            checked_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            checked_at: micad_settings::stamp::rfc3339_secs(micad_settings::stamp::now()),
             detail,
         };
         *self.last.lock().await = Some(result.clone());

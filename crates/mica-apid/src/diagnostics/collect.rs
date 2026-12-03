@@ -165,7 +165,7 @@ impl<'a> Collector<'a> {
             // Wall-clock time as this appliance has it; the `time` member says
             // whether that clock is disciplined, and `boot.uptime` is the
             // monotonic reference.
-            "collectedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "collectedAt": micad_settings::stamp::rfc3339_secs(micad_settings::stamp::now()),
             "release": {
                 "board": pick(&system, "board"),
                 "release": pick(&system, "release"),

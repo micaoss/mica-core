@@ -2,7 +2,6 @@
 
 use crate::update_codes::CodedReason;
 use crate::update_policy::{self, GateVerdict, LoadedPolicy, Selection};
-use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -150,9 +149,9 @@ pub(super) fn render_entry(
             json!({
                 "reason": deferred.reason,
                 "detail": deferred.detail,
-                "since": deferred.since.to_rfc3339_opts(SecondsFormat::Secs, true),
-                "at": deferred.at.to_rfc3339_opts(SecondsFormat::Secs, true),
-                "waitedSeconds": (Utc::now() - deferred.since).num_seconds().max(0),
+                "since": stamp::rfc3339_secs(deferred.since),
+                "at": stamp::rfc3339_secs(deferred.at),
+                "waitedSeconds": stamp::whole_seconds(stamp::now() - deferred.since).max(0),
                 "attempts": deferred.count,
             }),
         );
@@ -232,7 +231,7 @@ pub(super) fn render_entry(
             },
             "meteredAllowsFetch": policy.network.metered_allows_fetch,
             "maintenanceWindows": windows,
-            "installAllowedNow": update_policy::install_refusal(loaded, Utc::now()).is_none(),
+            "installAllowedNow": update_policy::install_refusal(loaded, stamp::now()).is_none(),
             "blockingStatuses": policy.reboot_gate.blocking_statuses,
             "overrideMaxSeconds": policy.reboot_gate.override_ceiling(),
         }),
@@ -245,7 +244,7 @@ pub(super) fn render_entry(
         map.insert(
             "override".into(),
             json!({
-                "until": record.expires_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+                "until": stamp::rfc3339_secs(record.expires_at),
                 "requestedBy": record.requested_by,
             }),
         );

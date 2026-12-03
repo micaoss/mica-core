@@ -415,9 +415,9 @@ impl AppState {
                 };
                 if !task.terminal() {
                     task.status = "finished".to_string();
-                    task.finished_at = Some(
-                        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    );
+                    task.finished_at = Some(micad_settings::stamp::rfc3339_millis(
+                        micad_settings::stamp::now(),
+                    ));
                     task.outcome = Some("interrupted".to_string());
                     task.message = Some(
                         "micad restarted or rolled over its bounded task history before this apply's terminal signal was retained; startup reconciliation converges persisted settings"

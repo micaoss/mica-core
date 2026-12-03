@@ -603,7 +603,7 @@ fn target_result(target: &ProbeTarget, answer: Result<Duration, String>) -> Targ
 }
 
 fn now_text() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    micad_settings::stamp::rfc3339_secs(micad_settings::stamp::now())
 }
 
 /// How often the engine looks again with no route event.

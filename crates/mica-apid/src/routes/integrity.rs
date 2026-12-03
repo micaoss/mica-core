@@ -7,7 +7,7 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
-use chrono::{DateTime, SecondsFormat, Utc};
+use micad_settings::stamp;
 use serde_json::{Value, json};
 
 use super::*;
@@ -163,11 +163,8 @@ fn update_status(update: Option<&Value>, now: &str) -> Value {
 }
 
 fn stale(at: &str, now: &str) -> bool {
-    match (
-        DateTime::parse_from_rfc3339(at),
-        DateTime::parse_from_rfc3339(now),
-    ) {
-        (Ok(at), Ok(now)) => now - at > chrono::Duration::days(STALE_AFTER_DAYS),
+    match (stamp::parse_rfc3339(at), stamp::parse_rfc3339(now)) {
+        (Some(at), Some(now)) => now - at > stamp::Span::days(STALE_AFTER_DAYS),
         // A time that does not parse is no evidence of a recent check.
         _ => true,
     }
@@ -253,7 +250,7 @@ pub(crate) async fn api_v1_system_integrity(
         ssh_keys: keys.ok().and_then(|keys| keys.as_array().map(Vec::len)),
         custom_ui,
     };
-    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    let now = stamp::rfc3339_secs(stamp::now());
     api_response(StatusCode::OK, ResourceValue(integrity(sources, &now)))
 }
 

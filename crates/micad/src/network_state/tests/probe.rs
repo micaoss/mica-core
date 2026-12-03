@@ -36,7 +36,7 @@ pub(super) async fn a_name_that_resolves_is_ok_timed_and_kept() {
     assert!(result.latency_ms.is_some_and(|ms| ms < 200), "{result:?}");
     assert_eq!(result.detail, None);
     assert!(
-        chrono::DateTime::parse_from_rfc3339(&result.checked_at).is_ok(),
+        micad_settings::stamp::parse_rfc3339(&result.checked_at).is_some(),
         "{result:?}"
     );
     assert_eq!(probe.last().await, Some(result.clone()));

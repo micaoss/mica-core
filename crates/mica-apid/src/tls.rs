@@ -11,6 +11,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
 use anyhow::Context;
+use micad_settings::stamp;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -110,7 +111,7 @@ pub fn generate_identity(request: &CertificateRequest) -> anyhow::Result<String>
     if let Some(days) = request.validity_days {
         let now = rcgen::date_time_ymd(1970, 1, 1)
             + std::time::Duration::from_secs(
-                u64::try_from(chrono::Utc::now().timestamp()).unwrap_or_default(),
+                u64::try_from(stamp::unix(stamp::now())).unwrap_or_default(),
             );
         params.not_before = now;
         params.not_after = now + std::time::Duration::from_secs(u64::from(days) * 86_400);
@@ -147,7 +148,7 @@ pub fn identity_from_upload(chain_pem: &str, key_pem: &str) -> Result<String, St
         .keys_match()
         .map_err(|_| "the private key is not the certificate's key".to_string())?;
     let described = describe_der(&leaf).map_err(|err| err.to_string())?;
-    let now = chrono::Utc::now().timestamp();
+    let now = stamp::unix(stamp::now());
     if now < described.not_before_unix {
         return Err(format!(
             "the certificate is not valid until {}",
@@ -226,8 +227,8 @@ fn describe_der(leaf: &CertificateDer<'_>) -> anyhow::Result<Described> {
         }
     }
     let rfc3339 = |unix: i64| {
-        chrono::DateTime::from_timestamp(unix, 0)
-            .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        stamp::from_unix(unix)
+            .map(stamp::rfc3339_secs)
             .unwrap_or_default()
     };
     let not_before_unix = cert.validity().not_before.timestamp();

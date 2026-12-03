@@ -164,5 +164,5 @@ pub(super) fn import_record(source: Source, outcome: &Outcome) -> ProvisioningIm
 /// A label and never a deadline: the import runs before any time source has
 /// been consulted, so this reading is whatever the clock happened to say.
 pub(super) fn now_seconds() -> u64 {
-    u64::try_from(chrono::Utc::now().timestamp()).unwrap_or(0)
+    u64::try_from(micad_settings::stamp::unix(micad_settings::stamp::now())).unwrap_or(0)
 }

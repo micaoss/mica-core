@@ -141,7 +141,7 @@ mod tests {
         // RFC 3339, UTC ("Z"): parseable without knowing the writer's zone.
         let ts = line["ts"].as_str().unwrap();
         assert!(ts.ends_with('Z'), "timestamp must be UTC: {ts}");
-        chrono::DateTime::parse_from_rfc3339(ts).unwrap();
+        assert!(micad_settings::stamp::parse_rfc3339(ts).is_some(), "{ts}");
     }
 
     #[test]

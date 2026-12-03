@@ -9,8 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# The audit ring stamps every line with an RFC 3339 UTC timestamp; both
-# binaries already link chrono, so the shared writer adds no crate to an image.
+# `stamp` formats every time on a wire (the audit ring's included) for
+# micad and mica-apid; both binaries already link chrono.
 argon2 = { workspace = true }
 chrono = { workspace = true }
 aws-lc-rs = { workspace = true }

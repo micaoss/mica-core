@@ -15,7 +15,6 @@ anyhow = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["multipart"] }
 axum-server = { workspace = true }
-chrono = { workspace = true }
 futures-util = { workspace = true }
 mica-ui-bundle = { path = "../mica-ui-bundle" }
 micad-settings = { path = "../micad-settings" }

@@ -35,8 +35,7 @@ pub(super) use micad_settings::absent;
 /// RFC 3339 for `epoch`, or `None` when it is out of range.
 pub(super) fn rfc3339(epoch: u64) -> Option<String> {
     let secs = i64::try_from(epoch).ok()?;
-    chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0)
-        .map(|when| when.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    micad_settings::stamp::from_unix(secs).map(micad_settings::stamp::rfc3339_secs)
 }
 
 /// `evidence` rendered as the JSON the bus method serves.

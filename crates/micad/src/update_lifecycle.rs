@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use micad_settings::stamp;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
@@ -93,9 +93,9 @@ struct Deferral {
     /// The refusing rule in words, verbatim from whoever refused.
     detail: String,
     /// When this reason first applied without interruption.
-    since: DateTime<Utc>,
+    since: stamp::Instant,
     /// The most recent attempt it applied to.
-    at: DateTime<Utc>,
+    at: stamp::Instant,
     /// How many attempts in a row it has applied to.
     count: u64,
 }
@@ -103,7 +103,7 @@ struct Deferral {
 /// An active administrative override of the reboot gate.
 #[derive(Debug, Clone)]
 struct OverrideRecord {
-    expires_at: DateTime<Utc>,
+    expires_at: stamp::Instant,
     requested_by: String,
 }
 

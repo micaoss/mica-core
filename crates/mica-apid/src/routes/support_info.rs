@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::header::CONTENT_DISPOSITION;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
-use chrono::{DateTime, SecondsFormat, Utc};
+use micad_settings::stamp;
 use serde_json::{Value, json};
 
 use super::*;
@@ -191,11 +191,8 @@ fn boolean(value: &Value) -> Value {
 
 /// `mica-support-<UTC time>.json` for the summary generated at `generated_at`.
 pub(super) fn file_name(generated_at: &str) -> String {
-    let stamp = DateTime::parse_from_rfc3339(generated_at).map_or_else(
-        |_| "unknown".to_string(),
-        |at| at.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ").to_string(),
-    );
-    format!("mica-support-{stamp}.json")
+    let at = stamp::parse_rfc3339(generated_at).map_or_else(|| "unknown".to_string(), stamp::basic);
+    format!("mica-support-{at}.json")
 }
 
 /// Read the support summary.
@@ -236,7 +233,7 @@ pub(crate) async fn api_v1_system_support_info(
         api.get_time_status(),
         api.get_settings("time.timezone"),
     );
-    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    let now = stamp::rfc3339_secs(stamp::now());
     let summary = support_info(
         SupportSources {
             info: info.ok(),

@@ -2,7 +2,6 @@
 
 use crate::deployment::Status;
 use crate::update_codes;
-use chrono::{Datelike, Timelike};
 use serde_json::json;
 use std::sync::atomic::Ordering;
 
@@ -267,7 +266,7 @@ pub(super) async fn the_reboot_gate_blocks_lifts_and_expires() {
 
     // An expired override is pruned, closing the gate again.
     lifecycle.machine.lock().await.override_record = Some(OverrideRecord {
-        expires_at: Utc::now() - chrono::Duration::seconds(1),
+        expires_at: stamp::now() - stamp::Span::seconds(1),
         requested_by: "op".to_string(),
     });
     assert!(lifecycle.reboot_refusal(false).await.is_some());
@@ -308,8 +307,8 @@ pub(super) async fn an_install_refusal_follows_the_maintenance_window() {
     let client = MockClient::new(vec![]);
     let host = TestHost::new();
     let (lifecycle, _) = lifecycle(client, policy, Arc::clone(&host));
-    let now = Utc::now();
-    let inside = now.weekday().num_days_from_monday() == 0 && now.hour() == 0 && now.minute() == 0;
+    let now = stamp::now();
+    let inside = stamp::http_date(now).starts_with("Mon") && stamp::clock_face(now) == "00:00";
     let refusal = lifecycle.install_refusal();
     if inside {
         assert_eq!(refusal, None);

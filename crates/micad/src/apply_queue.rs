@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{PoisonError, RwLock};
 
-use chrono::{SecondsFormat, Utc};
+use micad_settings::stamp;
 use tokio::sync::{Mutex, Notify};
 use zbus::object_server::SignalEmitter;
 
@@ -90,7 +90,7 @@ pub struct ApplyQueue {
 
 impl ApplyQueue {
     pub fn new() -> Self {
-        let now = Utc::now().timestamp_micros();
+        let now = stamp::unix_micros(stamp::now());
         Self {
             state: Mutex::new(State {
                 boot_id: format!("{now:x}-{:x}", std::process::id()),
@@ -318,7 +318,7 @@ fn kind_of(dot_path: &str) -> &'static str {
 }
 
 fn timestamp() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+    stamp::rfc3339_millis(stamp::now())
 }
 
 /// Segment-wise subtree containment. Quoted dot-path segments are parsed by

@@ -31,7 +31,6 @@ serde = { workspace = true }
 # crate is already in the workspace graph via micad-settings. The update policy
 # document is not among them: it is /mica/config/updates.json, which is JSON.
 toml = { workspace = true }
-chrono = { workspace = true }
 async-trait = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }

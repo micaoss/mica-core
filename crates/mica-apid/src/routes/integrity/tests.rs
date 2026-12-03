@@ -287,3 +287,16 @@ fn the_confirmation_item_carries_the_last_rollback() {
             .is_none()
     );
 }
+
+/// A last check exactly the stale age old is still news; a second more is
+/// not. Offsets count; a time that does not parse is stale.
+#[test]
+fn staleness_is_exact_to_the_second() {
+    assert!(!stale("2026-11-04T12:00:00Z", NOW));
+    assert!(stale("2026-11-04T11:59:59Z", NOW));
+    assert!(!stale("2026-11-04T13:00:00+01:00", NOW));
+    assert!(stale("2026-11-04T12:59:59+01:00", NOW));
+    assert!(!stale("2026-11-04T11:59:59.5Z", "2026-11-11T11:59:59.5Z"));
+    assert!(stale("2026-11-04", NOW));
+    assert!(stale("2026-11-11T12:00:00Z", "now"));
+}

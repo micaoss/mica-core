@@ -127,8 +127,7 @@ fn baked_manifest_keeps_metadata_anchors_in_the_authenticated_boot_policy() {
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
-use chrono::DateTime;
-use chrono::Utc;
+use crate::stamp;
 
 #[test]
 fn update_sources_reject_removed_metadata_path_options() {
@@ -187,24 +186,137 @@ fn the_check_anchor_resolves_from_the_operator_document_alone() {
 /// yesterday's when today's has not come round yet.
 #[test]
 fn the_last_crossing_is_todays_or_yesterdays() {
-    let now = DateTime::parse_from_rfc3339("2026-09-20T04:30:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
-    assert_eq!(
-        last_crossing("03:00", now).unwrap().to_rfc3339(),
-        "2026-09-20T03:00:00+00:00"
-    );
-    assert_eq!(
-        last_crossing("05:00", now).unwrap().to_rfc3339(),
-        "2026-09-19T05:00:00+00:00"
-    );
+    let now = stamp::parse_rfc3339("2026-09-20T04:30:00Z").unwrap();
+    let crossing = |clock, now| last_crossing(clock, now).map(stamp::rfc3339_secs);
+    assert_eq!(crossing("03:00", now).unwrap(), "2026-09-20T03:00:00Z");
+    assert_eq!(crossing("05:00", now).unwrap(), "2026-09-19T05:00:00Z");
     // The minute itself counts as crossed, so a driver ticking at 03:00:00
     // does not wait a day.
-    assert_eq!(
-        last_crossing("04:30", now).unwrap().to_rfc3339(),
-        "2026-09-20T04:30:00+00:00"
-    );
+    assert_eq!(crossing("04:30", now).unwrap(), "2026-09-20T04:30:00Z");
     assert!(last_crossing("4:30", now).is_none());
+    // The day before is found across a month end, a leap day and a year
+    // end; seconds and the fraction of `now` play no part.
+    for (clock, now, expected) in [
+        ("23:00", "2026-12-01T00:30:00Z", "2026-11-30T23:00:00Z"),
+        ("23:00", "2028-03-01T00:30:00Z", "2028-02-29T23:00:00Z"),
+        ("00:00", "2028-02-29T12:00:00Z", "2028-02-29T00:00:00Z"),
+        ("23:30", "2027-01-01T00:10:00Z", "2026-12-31T23:30:00Z"),
+        ("00:00", "2027-01-01T00:00:00.5Z", "2027-01-01T00:00:00Z"),
+        ("23:59", "2027-01-01T23:58:59.999Z", "2026-12-31T23:59:00Z"),
+    ] {
+        let now = stamp::parse_rfc3339(now).unwrap();
+        assert_eq!(
+            crossing(clock, now).unwrap(),
+            expected,
+            "{clock} at {now:?}"
+        );
+    }
+}
+
+/// Window decisions at their edges, in UTC minutes of the week: a window
+/// over midnight, over the week's end (Sunday into Monday), one whose start
+/// equals its end (24 hours), and over a leap day and a year end. The start
+/// minute is inside, the end minute is not.
+#[test]
+fn windows_decide_at_their_edges() {
+    let window = |days: &[&str], start: &str, end: &str| MaintenanceWindow {
+        days: days.iter().map(|day| (*day).to_string()).collect(),
+        start: start.to_string(),
+        end: end.to_string(),
+    };
+    let cases: [(MaintenanceWindow, &[(&str, bool)]); 7] = [
+        // Saturday 23:00 to Sunday 01:00: midnight inside the week.
+        (
+            window(&["sat"], "23:00", "01:00"),
+            &[
+                ("2026-11-21T22:59:59Z", false),
+                ("2026-11-21T23:00:00Z", true),
+                ("2026-11-22T00:00:00Z", true),
+                ("2026-11-22T00:59:59.999Z", true),
+                ("2026-11-22T01:00:00Z", false),
+                ("2026-11-22T23:30:00Z", false),
+            ],
+        ),
+        // Sunday 23:00 to Monday 01:00: the week wraps.
+        (
+            window(&["sun"], "23:00", "01:00"),
+            &[
+                ("2026-11-22T22:59:00Z", false),
+                ("2026-11-22T23:00:00Z", true),
+                ("2026-11-23T00:00:00Z", true),
+                ("2026-11-23T00:59:00Z", true),
+                ("2026-11-23T01:00:00Z", false),
+                ("2026-11-16T00:30:00Z", true),
+            ],
+        ),
+        // Monday from the week's first minute.
+        (
+            window(&["mon"], "00:00", "00:30"),
+            &[
+                ("2026-11-22T23:59:59Z", false),
+                ("2026-11-23T00:00:00Z", true),
+                ("2026-11-23T00:29:00Z", true),
+                ("2026-11-23T00:30:00Z", false),
+            ],
+        ),
+        // Start equal to end: 24 hours from Monday 02:00.
+        (
+            window(&["mon"], "02:00", "02:00"),
+            &[
+                ("2026-11-23T01:59:00Z", false),
+                ("2026-11-23T02:00:00Z", true),
+                ("2026-11-23T23:59:00Z", true),
+                ("2026-11-24T01:59:59Z", true),
+                ("2026-11-24T02:00:00Z", false),
+            ],
+        ),
+        // Sunday's 24 hours run into Monday.
+        (
+            window(&["sun"], "12:00", "12:00"),
+            &[
+                ("2026-11-22T11:59:00Z", false),
+                ("2026-11-22T12:00:00Z", true),
+                ("2026-11-23T11:59:00Z", true),
+                ("2026-11-23T12:00:00Z", false),
+            ],
+        ),
+        // 2028-02-29 is a Tuesday; its window runs into 1 March.
+        (
+            window(&["tue"], "23:00", "01:00"),
+            &[
+                ("2028-02-29T22:59:00Z", false),
+                ("2028-02-29T23:30:00Z", true),
+                ("2028-03-01T00:30:00Z", true),
+                ("2028-03-01T01:00:00Z", false),
+                ("2028-03-01T23:30:00Z", false),
+            ],
+        ),
+        // 2026-12-31 is a Thursday; its window runs into 2027.
+        (
+            window(&["thu"], "23:00", "01:00"),
+            &[
+                ("2026-12-31T22:59:00Z", false),
+                ("2026-12-31T23:59:59Z", true),
+                ("2027-01-01T00:59:00Z", true),
+                ("2027-01-01T01:00:00Z", false),
+            ],
+        ),
+    ];
+    for (window, instants) in cases {
+        for (now, open) in instants {
+            let at = stamp::parse_rfc3339(now).unwrap();
+            assert_eq!(window.contains(at), *open, "{window:?} at {now}");
+        }
+    }
+    // Each day name is its own weekday: 12:30 on each day of one week.
+    let names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    for (index, name) in names.iter().enumerate() {
+        let day = window(&[name], "12:00", "13:00");
+        for other in 0..7 {
+            let at = stamp::parse_rfc3339(&format!("2026-11-{:02}T12:30:00Z", 23 + other)).unwrap();
+            assert_eq!(day.contains(at), index == other, "{name} on day {other}");
+        }
+    }
 }
 
 /// A document with something in every shape the write has to preserve:

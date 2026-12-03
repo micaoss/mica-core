@@ -24,6 +24,7 @@ mod network_write;
 mod path;
 mod recovery;
 mod secret;
+pub mod stamp;
 mod store;
 pub mod timezones;
 mod transaction;

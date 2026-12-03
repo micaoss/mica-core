@@ -167,4 +167,10 @@ fn a_member_its_source_did_not_report_is_absent_too() {
 #[test]
 fn the_file_name_is_the_generation_time() {
     assert_eq!(file_name(NOW), "mica-support-20261112T083005Z.json");
+    // In UTC, without the fraction, whatever offset the time was written in.
+    assert_eq!(
+        file_name("2026-11-12T09:30:05.999+01:00"),
+        "mica-support-20261112T083005Z.json"
+    );
+    assert_eq!(file_name("2026-11-12"), "mica-support-unknown.json");
 }

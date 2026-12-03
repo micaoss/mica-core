@@ -1,7 +1,7 @@
 use super::*;
 use crate::time_status::SyncStatus;
 use crate::update_policy::PolicyStore;
-use chrono::Duration as Wall;
+use micad_settings::stamp::Span as Wall;
 use std::collections::VecDeque;
 use std::sync::Mutex as StdMutex;
 
@@ -209,7 +209,7 @@ fn untrusted_clock() -> ClockTrust {
 
 /// `HH:MM` UTC, `offset` from now.
 fn clock_face(offset: Wall) -> String {
-    (Utc::now() + offset).format("%H:%M").to_string()
+    stamp::clock_face(stamp::now() + offset)
 }
 
 /// A window open right now: two hours either side of it, so the verdict
