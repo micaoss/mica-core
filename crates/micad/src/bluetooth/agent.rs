@@ -288,6 +288,10 @@ pub async fn register_agent(connection: &zbus::Connection) -> Result<()> {
 /// The bus name bluetoothd owns.
 const BLUEZ_NAME: &str = "org.bluez";
 
+/// How long one registration with bluetoothd may take: a bluetoothd that
+/// holds its name but does not answer must not stop the watch for the next.
+const AGENT_CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Keep the agent registered for as long as the connection lives: now, when
 /// BlueZ is already running, and again each time `org.bluez` gains an owner.
 ///
@@ -295,6 +299,15 @@ const BLUEZ_NAME: &str = "org.bluez";
 /// bluetoothd usually starts long after micad does, and it forgets every agent
 /// when it restarts; a device with no agent answers no pairing at all.
 pub async fn keep_agent_registered(connection: zbus::Connection, agent: Arc<Agent>) {
+    keep_agent_registered_within(connection, agent, AGENT_CALL_TIMEOUT).await;
+}
+
+/// [`keep_agent_registered`], each registration bounded by `timeout`.
+pub(super) async fn keep_agent_registered_within(
+    connection: zbus::Connection,
+    agent: Arc<Agent>,
+    timeout: Duration,
+) {
     use std::future::poll_fn;
     use std::pin::pin;
     use zbus::export::futures_core::Stream;
@@ -312,7 +325,7 @@ pub async fn keep_agent_registered(connection: zbus::Connection, agent: Arc<Agen
         zbus::MessageStream::for_match_rule(rule, &connection, None).await
     }
     .await;
-    register_and_report(&connection, &agent).await;
+    register_and_report(&connection, &agent, timeout).await;
     let stream = match stream {
         Ok(stream) => stream,
         Err(err) => {
@@ -331,25 +344,41 @@ pub async fn keep_agent_registered(connection: zbus::Connection, agent: Arc<Agen
             continue;
         };
         if !new_owner.is_empty() {
-            register_and_report(&connection, &agent).await;
+            register_and_report(&connection, &agent, timeout).await;
         }
     }
 }
 
-async fn register_and_report(connection: &zbus::Connection, agent: &Agent) {
-    match register_agent(connection).await {
-        Ok(()) => {
+async fn register_and_report(connection: &zbus::Connection, agent: &Agent, timeout: Duration) {
+    match tokio::time::timeout(timeout, register_agent(connection)).await {
+        Ok(Ok(())) => {
             tracing::info!(path = AGENT_PATH, "Bluetooth pairing agent registered");
             // A bluetoothd that starts is pairable by its own default; outside
             // a window this device is neither pairable nor discoverable.
-            if agent.window().await.is_none()
-                && let Err(err) = BlueZ.set_pair_window(false).await
-            {
-                tracing::info!(error = %format!("{err:#}"), "bluetooth: the adapter could not be closed to pairing");
+            if agent.window().await.is_some() {
+                return;
+            }
+            match tokio::time::timeout(timeout, BlueZ.set_pair_window(false)).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(err)) => {
+                    tracing::info!(error = %format!("{err:#}"), "bluetooth: the adapter could not be closed to pairing");
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        ?timeout,
+                        "bluetooth: closing the adapter to pairing timed out"
+                    );
+                }
             }
         }
-        Err(err) => {
+        Ok(Err(err)) => {
             tracing::info!(error = %err, "no Bluetooth agent registered: bluetoothd did not answer");
+        }
+        Err(_) => {
+            tracing::warn!(
+                ?timeout,
+                "no Bluetooth agent registered: bluetoothd did not answer in time; registering when it next starts"
+            );
         }
     }
 }

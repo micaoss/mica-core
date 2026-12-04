@@ -211,6 +211,102 @@ async fn the_agent_registers_each_time_bluetoothd_appears() {
     let _ = bus.wait();
 }
 
+/// A bluetoothd that holds its name but never answers a registration.
+struct StuckAgentManager;
+
+#[zbus::interface(name = "org.bluez.AgentManager1")]
+impl StuckAgentManager {
+    async fn register_agent(&self, _agent: zbus::ObjectPath<'_>, _capability: String) {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// A registration bluetoothd never answers is given up after the call
+/// timeout, with its own log line, and the task still registers with the
+/// next bluetoothd.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bluetoothd_that_never_answers_does_not_stop_the_watch() {
+    use std::io::BufRead;
+    use tracing::instrument::WithSubscriber;
+    let mut bus = std::process::Command::new("dbus-daemon")
+        .args(["--session", "--print-address=1", "--nofork"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("dbus-daemon is needed for this test");
+    let mut address = String::new();
+    std::io::BufReader::new(bus.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+    let connect = || async {
+        zbus::connection::Builder::address(address.trim())
+            .build()
+            .await
+            .unwrap()
+    };
+
+    // A stuck bluetoothd is on the bus before micad's task starts.
+    let stuck = connect().await;
+    stuck
+        .object_server()
+        .at("/org/bluez", StuckAgentManager)
+        .await
+        .unwrap();
+    stuck.request_name("org.bluez").await.unwrap();
+
+    let logs = crate::test_log::LogCapture::default();
+    let watcher = {
+        let _guard = logs.install();
+        tokio::spawn(
+            keep_agent_registered_within(
+                connect().await,
+                Arc::new(Agent::default()),
+                Duration::from_millis(300),
+            )
+            .with_current_subscriber(),
+        )
+    };
+    tokio::time::timeout(BUS_CALL, async {
+        while !logs.text().contains("did not answer in time") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no timeout line in:\n{}", logs.text()));
+
+    // bluetoothd restarts and answers.
+    stuck.release_name("org.bluez").await.unwrap();
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bluez = connect().await;
+    bluez
+        .object_server()
+        .at(
+            "/org/bluez",
+            FakeAgentManager {
+                calls: std::sync::Arc::clone(&calls),
+            },
+        )
+        .await
+        .unwrap();
+    bluez.request_name("org.bluez").await.unwrap();
+    tokio::time::timeout(BUS_CALL, async {
+        while calls.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("2 calls, got {:?}", calls.lock().unwrap()));
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            format!("register {AGENT_PATH} {AGENT_CAPABILITY}"),
+            format!("default {AGENT_PATH}"),
+        ]
+    );
+    watcher.abort();
+    let _ = bus.kill();
+    let _ = bus.wait();
+}
+
 /// How long one call to the private bus may take. It answers in milliseconds,
 /// but shares the machine with the rest of the gate.
 const BUS_CALL: std::time::Duration = std::time::Duration::from_secs(30);
