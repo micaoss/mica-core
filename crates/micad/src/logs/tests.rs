@@ -87,6 +87,34 @@ async fn the_ssh_log_is_mica_sshd_whichever_server_runs() {
     );
 }
 
+/// The Bluetooth log is bluetoothd's: `bluetooth.service` on systemd, and on
+/// OpenRC, where Base runs it as `mica-bluetoothd`, the syslog tag bluetoothd
+/// logs under itself.
+#[tokio::test]
+async fn the_bluetooth_log_on_openrc_is_bluetoothd_s_tag() {
+    let bluetooth = source("bluetooth", &micad_settings::Features::all()).unwrap();
+    assert_eq!(bluetooth.unit, "bluetooth.service");
+    assert_eq!(bluetooth.tag, "bluetoothd");
+
+    let fake = Arc::new(FakeCommands::default());
+    fake.answer(
+        "logread -b 0",
+        0,
+        "Dec  4 09:00:00 site daemon.info bluetoothd[310]: Bluetooth daemon 5.88\n\
+         Dec  4 09:00:00 site daemon.info supervise-daemon[309]: mica-bluetoothd: started\n\
+         Dec  4 09:00:01 site daemon.err bluetoothd[310]: Failed to access management interface\n",
+    );
+    let reader = HostLogs::new(Init::Openrc, Arc::clone(&fake) as Arc<dyn Commands>);
+    let value = log_json(&reader, bluetooth).await;
+    assert_eq!(
+        value["lines"],
+        json!([
+            "Dec  4 09:00:00 daemon.info bluetoothd[310]: Bluetooth daemon 5.88",
+            "Dec  4 09:00:01 daemon.err bluetoothd[310]: Failed to access management interface",
+        ])
+    );
+}
+
 #[test]
 fn a_boot_is_current_or_previous() {
     assert_eq!(Boot::parse("current").unwrap(), Boot::Current);
