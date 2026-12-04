@@ -14,7 +14,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use zbus::export::futures_core::Stream;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant};
 
@@ -31,6 +31,7 @@ const EVENT_PATH: &str = "/com/mica/provisioning/service0/char3";
 /// The advertisement, outside the application's tree.
 pub const ADVERT_PATH: &str = "/com/mica/provisioning_advert";
 const BLUEZ: &str = "org.bluez";
+const ADAPTER: &str = "org.bluez.Adapter1";
 /// How long one registration may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the default route is looked at.
@@ -280,15 +281,6 @@ pub trait Reconcile: Send + Sync + 'static {
     async fn bluetooth(&self);
 }
 
-#[derive(Default)]
-struct Wanted {
-    application: bool,
-    advertisement: Option<String>,
-    /// The controller's connection interval range before the window, to put
-    /// back.
-    interval: Option<(PathBuf, (u16, u16))>,
-}
-
 /// Set the LE connection interval range in a controller's debugfs `dir`;
 /// the range it had.
 ///
@@ -315,24 +307,256 @@ pub fn set_interval(dir: &Path, (min, max): (u16, u16)) -> std::io::Result<(u16,
     Ok(before)
 }
 
-/// [`Radio`] on BlueZ.
-pub struct BluezRadio {
-    connection: zbus::Connection,
-    reconcile: Arc<dyn Reconcile>,
-    wanted: Mutex<Wanted>,
+/// What the engine wants of the radio: the application registered (a window
+/// is open or a phone is connected) and the advertisement under a name (a
+/// window is open and no phone is).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Want {
+    pub hold: bool,
+    pub advertise: Option<String>,
 }
 
-impl BluezRadio {
-    async fn adapter(&self) -> Option<OwnedObjectPath> {
-        // The adapter appears a moment after bluetoothd starts.
-        for _ in 0..10 {
-            if let Ok(path) = crate::bluetooth::BlueZ::adapter_path(&self.connection).await {
-                return Some(path);
+/// The engine's side of the radio: it states what it wants and goes on.
+/// The radio task ([`drive`]) does the BlueZ calls, so a bluetoothd that is
+/// slow, gone or without an adapter never holds up the engine.
+#[derive(Clone)]
+pub struct Wants(watch::Sender<Want>);
+
+impl Wants {
+    /// A new handle, and the receiver [`drive`] takes.
+    #[must_use]
+    pub fn new() -> (Self, watch::Receiver<Want>) {
+        let (sender, receiver) = watch::channel(Want::default());
+        (Self(sender), receiver)
+    }
+
+    /// Advertise under `name`, or stop.
+    pub fn advertise(&self, name: Option<&str>) {
+        self.0
+            .send_if_modified(|want| replace(&mut want.advertise, name.map(str::to_string)));
+    }
+
+    /// Hold the radio for a window or a connection, or give it back.
+    pub fn hold(&self, on: bool) {
+        self.0.send_if_modified(|want| replace(&mut want.hold, on));
+    }
+}
+
+/// Set `slot` to `value`; whether that changed it.
+fn replace<T: PartialEq>(slot: &mut T, value: T) -> bool {
+    if *slot == value {
+        return false;
+    }
+    *slot = value;
+    true
+}
+
+/// A change on BlueZ that the radio task acts on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// bluetoothd came or went: what it had registered is gone.
+    Restarted,
+    /// An adapter appeared.
+    AdapterAdded,
+    /// The adapter at this path went away, with what was registered on it.
+    AdapterRemoved(String),
+}
+
+/// The BlueZ calls the radio task makes, each bounded in time.
+#[async_trait::async_trait]
+pub trait Air: Send + Sync + 'static {
+    /// The adapter to provision over, looked up once; `None` when there is
+    /// none (or no bluetoothd).
+    async fn adapter(&self) -> Option<OwnedObjectPath>;
+    /// Mark the radio held, or not, and run the Bluetooth reconciler, which
+    /// starts the adapter for a window or gives it back to its setting.
+    async fn hold(&self, on: bool);
+    async fn register_application(&self, adapter: &OwnedObjectPath);
+    async fn unregister_application(&self, adapter: &OwnedObjectPath);
+    async fn register_advertisement(&self, adapter: &OwnedObjectPath, name: &str);
+    async fn unregister_advertisement(&self, adapter: &OwnedObjectPath);
+    /// Ask the adapter's controller for the fast connection interval: the
+    /// range to put back, when it was moved.
+    async fn fast_interval(&self, adapter: &OwnedObjectPath) -> Option<(PathBuf, (u16, u16))>;
+    async fn restore_interval(&self, saved: (PathBuf, (u16, u16)));
+}
+
+/// How often a radio that still finds no adapter says so again.
+pub const NO_ADAPTER_REPEAT: Duration = Duration::from_secs(600);
+
+/// Whether there is an adapter, logged when that changes: one WARN when there
+/// is none, one INFO when one appears after that. The same answer again is
+/// logged at most every [`NO_ADAPTER_REPEAT`].
+#[derive(Default)]
+struct Presence {
+    last: Option<(bool, tokio::time::Instant)>,
+}
+
+impl Presence {
+    fn observe(&mut self, adapter: Option<&OwnedObjectPath>) {
+        let now = tokio::time::Instant::now();
+        match (adapter, self.last) {
+            (None, Some((false, at))) if now.duration_since(at) < NO_ADAPTER_REPEAT => {}
+            (None, _) => {
+                tracing::warn!("bluetooth: no adapter to provision over");
+                self.last = Some((false, now));
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            (Some(adapter), Some((false, _))) => {
+                tracing::info!(
+                    adapter = adapter.as_str(),
+                    "bluetooth: an adapter to provision over appeared"
+                );
+                self.last = Some((true, now));
+            }
+            (Some(_), _) => self.last = Some((true, now)),
         }
-        tracing::warn!("bluetooth: no adapter to provision over");
-        None
+    }
+}
+
+/// What the radio task has done on BlueZ.
+#[derive(Default)]
+struct Applied {
+    held: bool,
+    /// The adapter the registrations below are on.
+    adapter: Option<OwnedObjectPath>,
+    application: bool,
+    advertisement: Option<String>,
+    /// The controller's connection interval range before the window, to put
+    /// back.
+    interval: Option<(PathBuf, (u16, u16))>,
+    presence: Presence,
+}
+
+impl Applied {
+    /// What bluetoothd or the adapter took with it.
+    fn forget(&mut self) {
+        self.adapter = None;
+        self.application = false;
+        self.advertisement = None;
+    }
+
+    /// Bring BlueZ to `want`: take down what is no longer wanted on the
+    /// adapter it was made on, then make what is missing on the adapter
+    /// there is now. Without one, nothing is made until BlueZ reports a
+    /// change; nothing polls.
+    async fn apply(&mut self, air: &dyn Air, want: &Want) {
+        if want.hold && !self.held {
+            air.hold(true).await;
+            self.held = true;
+        }
+        if let Some(adapter) = self.adapter.clone() {
+            if self.advertisement.is_some() && self.advertisement != want.advertise {
+                air.unregister_advertisement(&adapter).await;
+                self.advertisement = None;
+            }
+            if self.application && !want.hold {
+                air.unregister_application(&adapter).await;
+                self.application = false;
+            }
+        }
+        if !want.hold
+            && let Some(saved) = self.interval.take()
+        {
+            air.restore_interval(saved).await;
+        }
+        let missing = (want.hold && !self.application)
+            || (want.advertise.is_some() && self.advertisement.is_none());
+        if missing {
+            let adapter = air.adapter().await;
+            self.presence.observe(adapter.as_ref());
+            if let Some(adapter) = adapter {
+                if self.adapter.as_ref() != Some(&adapter) {
+                    self.forget();
+                    self.adapter = Some(adapter.clone());
+                }
+                if want.hold && !self.application {
+                    air.register_application(&adapter).await;
+                    self.application = true;
+                    if self.interval.is_none() {
+                        self.interval = air.fast_interval(&adapter).await;
+                    }
+                }
+                if let Some(name) = &want.advertise
+                    && self.advertisement.is_none()
+                {
+                    air.register_advertisement(&adapter, name).await;
+                    self.advertisement = Some(name.clone());
+                }
+            }
+        }
+        if !want.hold && self.held {
+            air.hold(false).await;
+            self.held = false;
+        }
+    }
+}
+
+/// The radio task: bring BlueZ to the engine's latest [`Want`] whenever it
+/// changes and whenever BlueZ reports a [`Change`]. Ends when either side
+/// is gone.
+pub async fn drive(
+    air: Arc<dyn Air>,
+    mut wants: watch::Receiver<Want>,
+    mut changes: mpsc::UnboundedReceiver<Change>,
+) {
+    let mut applied = Applied::default();
+    loop {
+        let want = wants.borrow_and_update().clone();
+        applied.apply(air.as_ref(), &want).await;
+        tokio::select! {
+            changed = wants.changed() => if changed.is_err() {
+                return;
+            },
+            change = changes.recv() => match change {
+                None => return,
+                Some(Change::Restarted) => applied.forget(),
+                Some(Change::AdapterRemoved(path)) => {
+                    if applied.adapter.as_ref().is_some_and(|adapter| adapter.as_str() == path) {
+                        applied.forget();
+                    }
+                }
+                Some(Change::AdapterAdded) => {}
+            },
+        }
+    }
+}
+
+/// [`Air`] on bluetoothd over the system bus.
+pub struct BluezAir {
+    connection: zbus::Connection,
+    reconcile: Arc<dyn Reconcile>,
+}
+
+impl BluezAir {
+    #[must_use]
+    pub fn new(connection: zbus::Connection, reconcile: Arc<dyn Reconcile>) -> Self {
+        Self {
+            connection,
+            reconcile,
+        }
+    }
+
+    async fn advertising_manager(
+        &self,
+        adapter: &OwnedObjectPath,
+    ) -> zbus::Result<LEAdvertisingManager1Proxy<'static>> {
+        LEAdvertisingManager1Proxy::builder(&self.connection)
+            .path(adapter.clone())
+            .build()
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl Air for BluezAir {
+    async fn adapter(&self) -> Option<OwnedObjectPath> {
+        let path = crate::bluetooth::BlueZ::adapter_path(&self.connection);
+        tokio::time::timeout(CALL_TIMEOUT, path).await.ok()?.ok()
+    }
+
+    async fn hold(&self, on: bool) {
+        super::set_radio_held(on);
+        self.reconcile.bluetooth().await;
     }
 
     async fn register_application(&self, adapter: &OwnedObjectPath) {
@@ -369,16 +593,6 @@ impl BluezRadio {
         if let Ok(Err(err)) = tokio::time::timeout(CALL_TIMEOUT, gone).await {
             tracing::debug!(error = %err, "bluetooth: unregistering the provisioning service");
         }
-    }
-
-    async fn advertising_manager(
-        &self,
-        adapter: &OwnedObjectPath,
-    ) -> zbus::Result<LEAdvertisingManager1Proxy<'static>> {
-        LEAdvertisingManager1Proxy::builder(&self.connection)
-            .path(adapter.clone())
-            .build()
-            .await
     }
 
     async fn register_advertisement(&self, adapter: &OwnedObjectPath, name: &str) {
@@ -420,79 +634,50 @@ impl BluezRadio {
         }
     }
 
-    /// Register what is wanted again: bluetoothd forgets both when it
-    /// restarts.
-    async fn reregister(&self) {
-        let wanted = self.wanted.lock().await;
-        if !wanted.application {
-            return;
-        }
-        let Some(adapter) = self.adapter().await else {
-            return;
-        };
-        self.register_application(&adapter).await;
-        if let Some(name) = &wanted.advertisement {
-            self.register_advertisement(&adapter, name).await;
+    async fn fast_interval(&self, adapter: &OwnedObjectPath) -> Option<(PathBuf, (u16, u16))> {
+        let hci = adapter.as_str().rsplit('/').next()?;
+        let dir = Path::new(DEBUGFS).join(hci);
+        match set_interval(&dir, FAST_INTERVAL) {
+            Ok(before) => {
+                let (min, max) = FAST_INTERVAL;
+                tracing::info!(
+                    interval = %format!("{}-{}ms", f64::from(min) * 1.25, f64::from(max) * 1.25),
+                    "ble"
+                );
+                Some((dir, before))
+            }
+            Err(err) => {
+                tracing::info!(
+                    error = %err,
+                    "bluetooth: the connection interval stays the kernel's"
+                );
+                None
+            }
         }
     }
+
+    async fn restore_interval(&self, (dir, before): (PathBuf, (u16, u16))) {
+        if let Err(err) = set_interval(&dir, before) {
+            tracing::warn!(error = %err, "bluetooth: the connection interval could not be put back");
+        }
+    }
+}
+
+/// [`Radio`] on BlueZ: what it wants goes to the radio task, notifications
+/// and disconnects go to BlueZ directly.
+pub struct BluezRadio {
+    connection: zbus::Connection,
+    wants: Wants,
 }
 
 #[async_trait::async_trait]
 impl Radio for BluezRadio {
     async fn advertise(&self, name: Option<&str>) {
-        let mut wanted = self.wanted.lock().await;
-        let Some(adapter) = self.adapter().await else {
-            return;
-        };
-        if wanted.advertisement.is_some() {
-            self.unregister_advertisement(&adapter).await;
-        }
-        if let Some(name) = name {
-            self.register_advertisement(&adapter, name).await;
-        }
-        wanted.advertisement = name.map(str::to_string);
+        self.wants.advertise(name);
     }
 
     async fn hold(&self, on: bool) {
-        let mut wanted = self.wanted.lock().await;
-        wanted.application = on;
-        if on {
-            super::set_radio_held(true);
-            self.reconcile.bluetooth().await;
-            if let Some(adapter) = self.adapter().await {
-                self.register_application(&adapter).await;
-                if wanted.interval.is_none()
-                    && let Some(hci) = adapter.as_str().rsplit('/').next()
-                {
-                    let dir = Path::new(DEBUGFS).join(hci);
-                    match set_interval(&dir, FAST_INTERVAL) {
-                        Ok(before) => {
-                            let (min, max) = FAST_INTERVAL;
-                            tracing::info!(
-                                interval = %format!("{}-{}ms", f64::from(min) * 1.25, f64::from(max) * 1.25),
-                                "ble"
-                            );
-                            wanted.interval = Some((dir, before));
-                        }
-                        Err(err) => tracing::info!(
-                            error = %err,
-                            "bluetooth: the connection interval stays the kernel's"
-                        ),
-                    }
-                }
-            }
-        } else {
-            if let Ok(adapter) = crate::bluetooth::BlueZ::adapter_path(&self.connection).await {
-                self.unregister_application(&adapter).await;
-            }
-            if let Some((dir, before)) = wanted.interval.take()
-                && let Err(err) = set_interval(&dir, before)
-            {
-                tracing::warn!(error = %err, "bluetooth: the connection interval could not be put back");
-            }
-            super::set_radio_held(false);
-            self.reconcile.bluetooth().await;
-        }
+        self.wants.hold(on);
     }
 
     async fn notify(&self, characteristic: Notify, fragment: Vec<u8>) {
@@ -556,14 +741,14 @@ impl Clock for SystemClock {
 }
 
 /// Serve the application and the advertisement on `connection`, and the
-/// radio that registers them.
+/// radio the engine states its wants to.
 ///
 /// # Errors
 /// An object could not be served.
 pub async fn serve(
     connection: &zbus::Connection,
     engine: &mpsc::UnboundedSender<Input>,
-    reconcile: Arc<dyn Reconcile>,
+    wants: Wants,
 ) -> zbus::Result<Arc<BluezRadio>> {
     let server = connection.object_server();
     server.at(APP_PATH, zbus::fdo::ObjectManager).await?;
@@ -596,8 +781,7 @@ pub async fn serve(
         .await?;
     Ok(Arc::new(BluezRadio {
         connection: connection.clone(),
-        reconcile,
-        wanted: Mutex::new(Wanted::default()),
+        wants,
     }))
 }
 
@@ -651,29 +835,81 @@ pub async fn watch_links(connection: zbus::Connection, engine: mpsc::UnboundedSe
     }
 }
 
-/// Register again whenever bluetoothd comes back.
-pub async fn keep_registered(connection: zbus::Connection, radio: Arc<BluezRadio>) {
-    let rule = zbus::MatchRule::builder()
+/// Tell the radio task when bluetoothd comes or goes and when an adapter
+/// appears or goes.
+pub async fn watch_bluez(connection: zbus::Connection, changes: mpsc::UnboundedSender<Change>) {
+    let owner = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender("org.freedesktop.DBus")
         .interface("org.freedesktop.DBus")
         .member("NameOwnerChanged")
         .arg(0, BLUEZ)
         .build();
-    let Some(stream) = signals(&connection, rule).await else {
-        return;
+    let objects = |member| {
+        zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(BLUEZ)
+            .interface("org.freedesktop.DBus.ObjectManager")
+            .member(member)
+            .build()
     };
-    let mut stream = pin!(stream);
-    while let Some(message) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
-        let Ok(message) = message else {
-            continue;
+    let owners = async {
+        let Some(stream) = signals(&connection, owner).await else {
+            return;
         };
-        if let Ok((_, _, owner)) = message.body().deserialize::<(String, String, String)>()
-            && !owner.is_empty()
-        {
-            radio.reregister().await;
+        let mut stream = pin!(stream);
+        while let Some(message) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+            if message.is_ok() && changes.send(Change::Restarted).is_err() {
+                return;
+            }
         }
-    }
+    };
+    let added = async {
+        let Some(stream) = signals(&connection, objects("InterfacesAdded")).await else {
+            return;
+        };
+        let mut stream = pin!(stream);
+        while let Some(message) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+            let Ok(message) = message else {
+                continue;
+            };
+            let adapter = message
+                .body()
+                .deserialize::<(
+                    OwnedObjectPath,
+                    HashMap<String, HashMap<String, OwnedVariant>>,
+                )>()
+                .is_ok_and(|(_, interfaces)| interfaces.contains_key(ADAPTER));
+            if adapter && changes.send(Change::AdapterAdded).is_err() {
+                return;
+            }
+        }
+    };
+    let removed = async {
+        let Some(stream) = signals(&connection, objects("InterfacesRemoved")).await else {
+            return;
+        };
+        let mut stream = pin!(stream);
+        while let Some(message) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+            let Ok(message) = message else {
+                continue;
+            };
+            let Ok((path, interfaces)) = message
+                .body()
+                .deserialize::<(OwnedObjectPath, Vec<String>)>()
+            else {
+                continue;
+            };
+            if interfaces.iter().any(|interface| interface == ADAPTER)
+                && changes
+                    .send(Change::AdapterRemoved(path.as_str().to_string()))
+                    .is_err()
+            {
+                return;
+            }
+        }
+    };
+    tokio::join!(owners, added, removed);
 }
 
 /// Whether `/proc/net/route` (IPv4) names a default route.
@@ -730,7 +966,12 @@ pub async fn start(
         return Ok(());
     };
     let (tx, rx) = mpsc::unbounded_channel();
-    let radio = serve(connection, &tx, reconcile).await?;
+    let (wants, wanted) = Wants::new();
+    let radio = serve(connection, &tx, wants).await?;
+    let (changes, changed) = mpsc::unbounded_channel();
+    let air = Arc::new(BluezAir::new(connection.clone(), reconcile));
+    tokio::spawn(drive(air, wanted, changed));
+    tokio::spawn(watch_bluez(connection.clone(), changes));
     let facts = device.facts().await;
     let audit = Arc::clone(&provisioning);
     let engine = super::engine::Engine::new(
@@ -748,7 +989,6 @@ pub async fn start(
     provisioning.attach(tx.clone());
     tokio::spawn(super::engine::run(engine, rx));
     tokio::spawn(watch_links(connection.clone(), tx.clone()));
-    tokio::spawn(keep_registered(connection.clone(), radio));
     tokio::spawn(watch_route(tx));
     Ok(())
 }

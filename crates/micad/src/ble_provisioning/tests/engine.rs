@@ -12,6 +12,7 @@ use micad_settings::{WebMode, WebSettings};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
+use super::super::bluez::{Air, Wants, drive};
 use super::super::channel::{self, Reassembly, Records};
 use super::super::engine::*;
 use super::super::spake2plus::{self, Transcript, prover, scalar};
@@ -133,17 +134,25 @@ struct FakeRadio {
     advertised: Mutex<Vec<Option<String>>>,
     disconnected: Mutex<Vec<String>>,
     held: AtomicBool,
+    /// The production path for what the engine wants, when a test sets it.
+    relay: Mutex<Option<Wants>>,
 }
 
 #[async_trait::async_trait]
 impl Radio for FakeRadio {
     async fn advertise(&self, name: Option<&str>) {
+        if let Some(wants) = self.relay.lock().unwrap().as_ref() {
+            wants.advertise(name);
+        }
         self.advertised
             .lock()
             .unwrap()
             .push(name.map(str::to_string));
     }
     async fn hold(&self, on: bool) {
+        if let Some(wants) = self.relay.lock().unwrap().as_ref() {
+            wants.hold(on);
+        }
         self.held.store(on, Ordering::SeqCst);
     }
     async fn notify(&self, characteristic: Notify, fragment: Vec<u8>) {
@@ -1206,4 +1215,66 @@ async fn scan_wifi_answers_the_networks_and_whether_they_are_stale() {
         .command(json!({ "op": "scanWifi", "rescan": "yes" }))
         .await;
     assert_eq!(refused[0]["reason"], "bad_request");
+}
+
+/// BlueZ that never answers.
+struct StuckAir;
+
+#[async_trait::async_trait]
+impl Air for StuckAir {
+    async fn adapter(&self) -> Option<zbus::OwnedObjectPath> {
+        std::future::pending().await
+    }
+    async fn hold(&self, _on: bool) {
+        std::future::pending().await
+    }
+    async fn register_application(&self, _adapter: &zbus::OwnedObjectPath) {
+        std::future::pending().await
+    }
+    async fn unregister_application(&self, _adapter: &zbus::OwnedObjectPath) {
+        std::future::pending().await
+    }
+    async fn register_advertisement(&self, _adapter: &zbus::OwnedObjectPath, _name: &str) {
+        std::future::pending().await
+    }
+    async fn unregister_advertisement(&self, _adapter: &zbus::OwnedObjectPath) {
+        std::future::pending().await
+    }
+    async fn fast_interval(
+        &self,
+        _adapter: &zbus::OwnedObjectPath,
+    ) -> Option<(std::path::PathBuf, (u16, u16))> {
+        std::future::pending().await
+    }
+    async fn restore_interval(&self, _saved: (std::path::PathBuf, (u16, u16))) {
+        std::future::pending().await
+    }
+}
+
+/// The claim closes the unclaimed window while the radio task is stuck on a
+/// BlueZ that never answers: the engine still takes the claim and answers
+/// its status at once, since it only states what it wants of the radio.
+#[tokio::test]
+async fn a_bluez_that_never_answers_never_holds_up_the_engine() {
+    let mut bench = Bench::new(false).await;
+    let (wants, wanted) = Wants::new();
+    let (_changes, changed) = mpsc::unbounded_channel();
+    tokio::spawn(drive(Arc::new(StuckAir), wanted, changed));
+    // The window the engine opened at its first tick, as the radio task got it.
+    wants.hold(true);
+    wants.advertise(Some("mica-a4e2e69e"));
+    *bench.radio.relay.lock().unwrap() = Some(wants);
+    tokio::task::yield_now().await;
+
+    bench.device.facts.lock().unwrap().claimed = true;
+    let quick = std::time::Duration::from_secs(1);
+    tokio::time::timeout(quick, bench.engine.handle(Input::ClaimedElsewhere))
+        .await
+        .expect("the claim is taken at once");
+    assert_eq!(bench.last_advert(), None);
+    let (reply, status) = oneshot::channel();
+    tokio::time::timeout(quick, bench.engine.handle(Input::Status { reply }))
+        .await
+        .expect("the status is answered at once");
+    assert_eq!(status.await.unwrap()["state"], "off");
 }

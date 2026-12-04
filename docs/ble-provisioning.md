@@ -64,6 +64,9 @@ and an authentication mode:
   `auth: none`, and `getStatus` shows the network it is on; it may change it again.
 - While a window is open the adapter is powered even if Bluetooth is switched off; it returns to its
   setting when the window closes.
+- The service is registered and advertised on the adapter bluetoothd has. With no adapter, the
+  device advertises nothing and logs that once, then registers when bluetoothd reports an adapter
+  or comes back; nothing polls. Opening and closing a window never waits for bluetoothd.
 - A closed window stops advertising and accepts no new connection. A session already authenticated
   continues until it ends (see Sessions).
 - The advertisement does not make the adapter discoverable or pairable over BR/EDR, and the service
