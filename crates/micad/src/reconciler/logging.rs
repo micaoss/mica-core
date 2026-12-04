@@ -158,7 +158,9 @@ impl<C: UnitControl> LoggingReconciler<C> {
     }
 
     /// Replace the live file with `rendered` once Base takes it; reports
-    /// whether the bytes changed.
+    /// whether that changed the values in force. A file written with the
+    /// values already in force, as on a first boot with nothing set, needs no
+    /// restart: on a root whose log is in RAM a restart costs its lines.
     async fn render_checked(&self, rendered: &str) -> Result<bool> {
         if std::fs::read_to_string(&self.settings_path).is_ok_and(|live| live == rendered) {
             return Ok(false);
@@ -177,16 +179,23 @@ impl<C: UnitControl> LoggingReconciler<C> {
             let _ = std::fs::remove_file(&staged);
             bail!("Base refuses these log settings, so they are not applied: {reason}");
         }
-        if let Err(error) = verdict {
-            let _ = std::fs::remove_file(&staged);
-            return Err(error);
-        }
+        let verdict = match verdict {
+            Ok(verdict) => verdict,
+            Err(error) => {
+                let _ = std::fs::remove_file(&staged);
+                return Err(error);
+            }
+        };
+        let changed = match self.check(&self.settings_path).await {
+            Ok(before) => before.refusal.is_some() || before.values != verdict.values,
+            Err(_) => true,
+        };
         std::fs::rename(&staged, &self.settings_path)
             .with_context(|| format!("replace {}", self.settings_path.display()))?;
         std::fs::File::open(directory)
             .and_then(|directory| directory.sync_all())
             .with_context(|| format!("sync {}", directory.display()))?;
-        Ok(true)
+        Ok(changed)
     }
 }
 
@@ -384,7 +393,10 @@ mod tests {
         assert!(rendered.contains("LOG_REMOTE=[2001:db8::1]:514\n"));
         assert!(!rendered.contains("LOG_PERSISTENT"));
         assert!(!f.staged.exists());
-        assert_eq!(f.commands.calls(), [f.line(&f.staged), f.line(&f.live)]);
+        assert_eq!(
+            f.commands.calls(),
+            [f.line(&f.staged), f.line(&f.live), f.line(&f.live)]
+        );
         assert_eq!(
             f.reconciler.control.calls(),
             ["restart mica-log-settings.service"]
@@ -404,7 +416,30 @@ mod tests {
             f.reconciler.control.calls(),
             ["restart mica-log-settings.service"]
         );
-        assert_eq!(f.commands.calls().len(), 3);
+        assert_eq!(f.commands.calls().len(), 4);
+    }
+
+    /// A first boot with nothing set writes the file, but the values in force
+    /// stay the image's: the log service is not restarted.
+    #[tokio::test]
+    async fn a_first_apply_with_the_values_in_force_restarts_nothing() {
+        let f = fixture();
+        let defaults = "LOG_PERSISTENT=no\nLOG_MAX_KIB=8192\nLOG_REMOTE=\nLOG_REMOTE_PROTOCOL=udp\nLOG_MAX_KIB_LIMIT=16384\n";
+        f.commands.answer(&f.line(&f.staged), 0, defaults);
+        f.commands.answer(&f.line(&f.live), 0, defaults);
+        let state = f
+            .reconciler
+            .apply(&logging(None, None, "", RemoteLogProtocol::Udp))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&f.live).unwrap(), GOLDEN_UNSET);
+        assert_eq!(
+            f.commands.calls(),
+            [f.line(&f.staged), f.line(&f.live), f.line(&f.live)]
+        );
+        assert!(f.reconciler.control.calls().is_empty());
+        assert_eq!(state["valid"], true);
+        assert_eq!(state["maxSizeKiB"], 8192);
     }
 
     #[tokio::test]
