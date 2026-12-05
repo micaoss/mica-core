@@ -1844,9 +1844,9 @@ fn trial_deadline(policy: &Policy, receipt: &BootReceipt, keys: &[[u8; 32]]) -> 
         println!("{}", json!({"trial": false}));
         return Ok(());
     }
-    eprintln!(
+    say(&format!(
         "mica-deploy: this boot is on trial; it is failed unless confirmed within {confirm_s}s of boot"
-    );
+    ));
     let deadline = Duration::from_secs(confirm_s.into());
     loop {
         let up = uptime()?;
@@ -1879,17 +1879,46 @@ fn trial_deadline(policy: &Policy, receipt: &BootReceipt, keys: &[[u8; 32]]) -> 
         println!("{}", json!({"trial": false, "confirmed": true}));
         return Ok(());
     }
-    eprintln!("mica-deploy: the trial was not confirmed within {confirm_s}s; failing the boot");
+    say(&format!(
+        "mica-deploy: the trial was not confirmed within {confirm_s}s; failing the boot"
+    ));
     match writable(policy.board.boot, false, || {
         fail_boot(&store, receipt, &core, trial.as_ref())
     }) {
         Ok(failed) => {
-            println!("{failed}");
+            say(&failed.to_string());
             deadline_power(Power::Reboot)
         }
         Err(error) if error.is::<SharedDataFailure>() => unreachable(error),
         Err(error) => power_off(error),
     }
+}
+
+/// The kernel log, where the deadline's lines go.
+const KMSG: &str = "/dev/kmsg";
+
+/// One of the deadline's lines, as a notice in the kernel log tagged
+/// `mica-trial-deadline:` (as the OpenRC script tags what it forwards). The
+/// kernel puts it on the console as it is written, so a line that announces a
+/// reboot is there before the reboot is asked for; through the journal it
+/// could still be on its way when the shutdown stops whatever copies it to the
+/// console. Without the kernel log (a test, a process that is not root), it
+/// goes to stderr.
+fn say(line: &str) {
+    if !say_to(Path::new(KMSG), line) {
+        eprintln!("{line}");
+    }
+}
+
+/// Write `line` as one notice record to the kernel log at `kmsg`; whether it
+/// was written.
+fn say_to(kmsg: &Path, line: &str) -> bool {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(kmsg)
+        .and_then(|mut kmsg| kmsg.write_all(format!("<5>mica-trial-deadline: {line}\n").as_bytes()))
+        .is_ok()
 }
 
 /// How long the deadline leaves an init that is taking the machine down
@@ -1913,19 +1942,21 @@ const OPENRC_SOFTLEVEL: &str = "/run/openrc/softlevel";
 fn deadline_power(what: Power) -> Result<()> {
     let openrc = mica_deploy::power::init(Path::new("/"))? == mica_deploy::power::Init::Openrc;
     if let Err(error) = power(what) {
-        eprintln!("mica-deploy: the init refused the request ({error:#})");
+        say(&format!(
+            "mica-deploy: the init refused the request ({error:#})"
+        ));
     }
     if openrc && !openrc_going_down() {
-        eprintln!(
+        say(&format!(
             "mica-deploy: openrc-init has not begun the shutdown within {}s, it is inside a runlevel; the kernel does",
             OPENRC_BEGIN.as_secs()
-        );
+        ));
     } else {
         thread::sleep(INIT_GRACE);
-        eprintln!(
+        say(&format!(
             "mica-deploy: the init did not finish within {}s; the kernel does",
             INIT_GRACE.as_secs()
-        );
+        ));
     }
     rustix::fs::sync();
     rustix::system::reboot(match what {
@@ -1952,9 +1983,9 @@ fn openrc_going_down() -> bool {
 /// A trial boot past its deadline whose store cannot be reached: reboot
 /// without recording; the try is already spent.
 fn unreachable(error: anyhow::Error) -> Result<()> {
-    eprintln!(
+    say(&format!(
         "mica-deploy: the store cannot be reached ({error:#}); rebooting without recording, the try is already spent"
-    );
+    ));
     deadline_power(Power::Reboot)?;
     Err(error)
 }
@@ -2017,9 +2048,9 @@ fn uptime() -> Result<Duration> {
 /// A failed boot whose fallback cannot be recorded needs recovery: power off
 /// rather than boot it again.
 fn power_off(error: anyhow::Error) -> Result<()> {
-    eprintln!(
+    say(&format!(
         "mica-deploy: cannot record the failed boot ({error:#}); recovery required, powering off"
-    );
+    ));
     deadline_power(Power::PowerOff)?;
     Err(error)
 }
@@ -2161,12 +2192,31 @@ fn require_workspace(storage: Storage) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Action, Cli, ResetStep, SetKind, factory_reset, mount_device, ubifs_mount, version_line,
+        Action, Cli, ResetStep, SetKind, factory_reset, mount_device, say_to, ubifs_mount,
+        version_line,
     };
     use std::path::Path;
 
     fn parse(line: &str) -> anyhow::Result<Cli> {
         Cli::parse(line.split_whitespace().map(str::to_owned))
+    }
+
+    /// A deadline line is one tagged notice record, written before the
+    /// caller goes on; without a kernel log the caller is told.
+    #[test]
+    fn a_deadline_line_is_one_notice_record_in_the_kernel_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let kmsg = dir.path().join("kmsg");
+        std::fs::write(&kmsg, "").unwrap();
+        assert!(say_to(
+            &kmsg,
+            "mica-deploy: the trial was not confirmed within 120s; failing the boot"
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&kmsg).unwrap(),
+            "<5>mica-trial-deadline: mica-deploy: the trial was not confirmed within 120s; failing the boot\n"
+        );
+        assert!(!say_to(&dir.path().join("absent/kmsg"), "x"));
     }
 
     #[test]

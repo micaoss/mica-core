@@ -1765,9 +1765,13 @@ init and, if the init has not stopped it within 300 s, through the kernel after 
 openrc-init takes a request only between runlevels, so a boot hung inside one never acts on
 `openrc-shutdown`: an OpenRC whose `/run/openrc/softlevel` does not turn to `shutdown` within
 15 s (OpenRC writes it before it stops anything) has not begun, and the kernel reboots at once;
-one that has begun keeps the 300 s for an orderly shutdown, however slow. On OpenRC its lines go to the kernel
-log, which exists before any syslogd and reaches the system log through `mica-klogd`; an error and
-a failed exit are logged at error level, so they reach the console too. mica-deploy reboots and powers off
+one that has begun keeps the 300 s for an orderly shutdown, however slow. Its own lines (the trial,
+the failure and its record, the reboot) it writes itself to the kernel log as notices tagged
+`mica-trial-deadline:`, so each is on the console before the reboot it announces is asked for; through
+the journal one could still be on its way when the shutdown begins. On OpenRC the script forwards the
+rest of its output (the other results, an error) to the kernel log too, which exists before any syslogd
+and reaches the system log through `mica-klogd`; an error and a failed exit are logged at error level,
+so they reach the console too. mica-deploy reboots and powers off
 through the root's init (`systemctl reboot|poweroff`, or `openrc-shutdown --reboot|--poweroff
 now` when `product.conf` says `INIT=openrc`), for the deadline and for every `--reboot`.
 
