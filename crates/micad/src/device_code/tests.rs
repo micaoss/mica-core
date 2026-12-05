@@ -1,56 +1,35 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt as _;
 
-/// The vectors of `docs/factory-ap-key.md`: source, raw value, code, SSID and
-/// key under the secret `0x00..=0x1f`.
-const VECTORS: &[(Source, &str, &str, &str, &str)] = &[
+/// The vectors of `docs/factory-ap-key.md`: source, raw value, code and SSID.
+const VECTORS: &[(Source, &str, &str, &str)] = &[
     (
         Source::EmmcCid,
         "150100444a54443452a1b2c3d4e5f600",
         "DFN4L34CT8N",
         "mica-789Z",
-        "U8A5TU7RT6A6E8TV",
     ),
     (
         Source::DtSerial,
         "a5f2c3d4e5f60718",
         "LSZJ2L3TWFG",
         "mica-95SV",
-        "PNA6B6H4FP6VTCR7",
     ),
-    (
-        Source::DmiSerial,
-        "MXQ1234567",
-        "Y9E349ETBKD",
-        "mica-XE9C",
-        "ZYGL2RYLNSEMMJ6E",
-    ),
+    (Source::DmiSerial, "MXQ1234567", "Y9E349ETBKD", "mica-XE9C"),
     (
         Source::DmiUuid,
         "4c4c4544-0042-3510-8051-b4c04f4e3332",
         "LVVABBQD8Y4",
         "mica-2Y83",
-        "S8QLYFJDZT7BFJ44",
     ),
-    (
-        Source::Mac,
-        "00:1a:2b:3c:4d:5e",
-        "RYP73EEMS8X",
-        "mica-VST3",
-        "WL2K6GAUJMRJWE6U",
-    ),
+    (Source::Mac, "00:1a:2b:3c:4d:5e", "RYP73EEMS8X", "mica-VST3"),
     (
         Source::Random,
         "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
         "WU2BTGPNXDR",
         "mica-W95C",
-        "THZNKHLW34BVTSQV",
     ),
 ];
-
-fn test_secret() -> Vec<u8> {
-    (0u8..32).collect()
-}
 
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -60,10 +39,9 @@ fn write(root: &Path, path: &str, text: &str) {
 
 #[test]
 fn the_documented_vectors_hold() {
-    for (source, raw, code, ssid, key) in VECTORS {
+    for (source, raw, code, ssid) in VECTORS {
         assert_eq!(code_of(*source, raw), *code, "{}", source.name());
         assert_eq!(ssid_of(code), *ssid);
-        assert_eq!(key_of(&test_secret(), code), *key);
     }
 }
 
@@ -217,31 +195,6 @@ fn the_mac_is_the_lowest_onboard_permanent_address() {
     );
 }
 
-#[test]
-fn the_product_secret_is_the_owners_alone() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let path = root.path().join(SECRET_PATH);
-    assert!(product_secret(root.path()).is_err());
-    let mut bytes = test_secret();
-    bytes.push(b'\n');
-    write(root.path(), SECRET_PATH, "");
-    std::fs::write(&path, &bytes).expect("write");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
-    assert!(
-        product_secret(root.path())
-            .unwrap_err()
-            .contains("readable by others")
-    );
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
-    assert_eq!(product_secret(root.path()), Ok(test_secret()));
-    std::fs::write(&path, &bytes[..31]).expect("write");
-    assert!(
-        product_secret(root.path())
-            .unwrap_err()
-            .contains("fewer than 32")
-    );
-}
-
 /// Whoever has the device in hand reads its code on the login prompt: the
 /// issue text names it, and a device without a code has none.
 #[test]
@@ -296,7 +249,7 @@ fn the_login_prompt_names_the_console_at_each_address_and_by_name() {
         ]
     );
     assert_eq!(
-        issue_text(Some("DFN4-L34C-T8N"), &consoles).as_deref(),
+        issue_text(Some("DFN4-L34C-T8N"), None, &consoles).as_deref(),
         Some(
             "Device code: DFN4-L34C-T8N\n\
              Console: http://192.168.1.24:8080\n\
@@ -305,14 +258,28 @@ fn the_login_prompt_names_the_console_at_each_address_and_by_name() {
         )
     );
     assert_eq!(
-        issue_text(None, &consoles[2..]).as_deref(),
+        issue_text(None, None, &consoles[2..]).as_deref(),
         Some("Console: http://deck-7.local:8080\n\n")
     );
     assert_eq!(
-        issue_text(Some("DFN4-L34C-T8N"), &[]).as_deref(),
+        issue_text(Some("DFN4-L34C-T8N"), None, &[]).as_deref(),
         Some("Device code: DFN4-L34C-T8N\n\n")
     );
-    assert_eq!(issue_text(None, &[]), None);
+    assert_eq!(
+        issue_text(
+            Some("DFN4-L34C-T8N"),
+            Some(("mica-789Z", "W3Q3ZERVUME6L2ZV")),
+            &consoles[2..]
+        )
+        .as_deref(),
+        Some(
+            "Device code: DFN4-L34C-T8N\n\
+             Wi-Fi: mica-789Z\n\
+             Wi-Fi key: W3Q3ZERVUME6L2ZV\n\
+             Console: http://deck-7.local:8080\n\n"
+        )
+    );
+    assert_eq!(issue_text(None, None, &[]), None);
     let local = WebSettings {
         mode: WebMode::Local,
         ..web
@@ -328,6 +295,20 @@ fn the_login_prompt_file_follows_its_text() {
     assert_eq!(
         std::fs::read_to_string(&issue).expect("issue"),
         "Console: http://deck-7.local:8080\n\n"
+    );
+    let mode = std::fs::metadata(&issue)
+        .expect("issue")
+        .permissions()
+        .mode();
+    assert_eq!(
+        mode & 0o777,
+        0o600,
+        "the prompt can carry the access point's key"
+    );
+    put_issue(&issue, Some("Console: http://deck-8.local:8080\n\n")).expect("replace");
+    assert_eq!(
+        std::fs::read_to_string(&issue).expect("issue"),
+        "Console: http://deck-8.local:8080\n\n"
     );
     put_issue(&issue, None).expect("remove");
     assert!(!issue.exists());

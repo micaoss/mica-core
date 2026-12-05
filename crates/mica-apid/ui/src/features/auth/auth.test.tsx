@@ -62,13 +62,13 @@ describe('first-run setup', () => {
     expect(screen.queryByText(/token/i)).toBeNull()
   })
 
-  /// Setup is the device code, the administrator password and an optional
-  /// hostname: no access point key, whichever way the device was reached.
+  /// With the access point off, setup is the device code, the administrator
+  /// password and an optional hostname: no access point password.
   it('asks for the device code, the password and an optional hostname only', async () => {
     const fetch = stubFetch({ 'POST /api/v1/setup': { csrfToken: 'csrf-token' } })
     renderPanel(withTheme(<SetupView />))
 
-    expect(screen.queryByLabelText(/access point key/i)).toBeNull()
+    expect(screen.queryByLabelText('Access point password')).toBeNull()
     expect(screen.getByText(/A wrong code only delays the next try\./)).toBeTruthy()
     await userEvent.type(screen.getByLabelText('Device code'), 'DFN4-L34C-T8N')
     await userEvent.type(screen.getByLabelText('Hostname'), 'deck-7')
@@ -79,6 +79,37 @@ describe('first-run setup', () => {
     await waitFor(() => expect(fetch).toHaveBeenCalled())
     const body = JSON.parse(String(fetch.mock.calls[0][1]?.body)) as Record<string, unknown>
     expect(body).toEqual({ deviceCode: 'DFN4-L34C-T8N', password: 'correct-horse', hostname: 'deck-7' })
+  })
+
+  /// Over the access point the claim must carry its password, since the
+  /// access point stops at the claim without one; elsewhere it is optional and
+  /// an empty field sends none.
+  it('asks for the access point password while the access point is on', async () => {
+    const fetch = stubFetch({ 'POST /api/v1/setup': { csrfToken: 'csrf-token' } })
+    const { unmount } = renderPanel(withTheme(<SetupView apPsk="required" />))
+
+    const field = screen.getByLabelText('Access point password') as HTMLInputElement
+    expect(field.required).toBe(true)
+    expect(screen.getByText(/connected over the device's access point/)).toBeTruthy()
+    await userEvent.type(screen.getByLabelText('Device code'), 'DFN4-L34C-T8N')
+    await userEvent.type(field, 'harbour-ap-1')
+    await userEvent.type(screen.getByLabelText('Admin password'), 'correct-horse')
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'correct-horse')
+    await userEvent.click(screen.getByRole('button', { name: 'Configure device' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ deviceCode: 'DFN4-L34C-T8N', password: 'correct-horse', apPsk: 'harbour-ap-1' })
+    unmount()
+
+    fetch.mockClear()
+    renderPanel(withTheme(<SetupView apPsk="optional" />))
+    expect((screen.getByLabelText('Access point password') as HTMLInputElement).required).toBe(false)
+    expect(screen.getByText(/the access point turns off once the device is yours/)).toBeTruthy()
+    await userEvent.type(screen.getByLabelText('Device code'), 'DFN4-L34C-T8N')
+    await userEvent.type(screen.getByLabelText('Admin password'), 'correct-horse')
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'correct-horse')
+    await userEvent.click(screen.getByRole('button', { name: 'Configure device' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ deviceCode: 'DFN4-L34C-T8N', password: 'correct-horse' })
   })
 
   /// A product that turns the device-code gate off claims without it: the

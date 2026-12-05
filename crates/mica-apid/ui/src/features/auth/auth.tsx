@@ -77,13 +77,16 @@ interface SetupResult {
 }
 
 /// `deviceCode` is the session's: `off` on a product whose claim carries no
-/// device code, so the form asks for none.
-export function SetupView({ deviceCode: gate = 'required' }: { deviceCode?: SessionStatus['deviceCode'] }) {
+/// device code, so the form asks for none. `apPsk` too: the access point's
+/// key is asked for while the access point is on, and required over it, since
+/// the access point stops at the claim without a key of the user's.
+export function SetupView({ deviceCode: gate = 'required', apPsk: apGate }: { deviceCode?: SessionStatus['deviceCode']; apPsk?: SessionStatus['apPsk'] }) {
   const { t } = useTranslation()
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [deviceCode, setDeviceCode] = useState('')
   const [hostname, setHostname] = useState('')
+  const [apPsk, setApPsk] = useState('')
   const queryClient = useQueryClient()
   const enter = (result: SetupResult) => {
     const session: SessionStatus = { state: 'authenticated', csrfToken: result.csrfToken }
@@ -96,6 +99,7 @@ export function SetupView({ deviceCode: gate = 'required' }: { deviceCode?: Sess
       password,
       ...(deviceCode ? { deviceCode } : {}),
       ...(hostname ? { hostname } : {}),
+      ...(apGate && apPsk ? { apPsk } : {}),
     })),
     onSuccess: enter,
   })
@@ -115,6 +119,11 @@ export function SetupView({ deviceCode: gate = 'required' }: { deviceCode?: Sess
         <FormField label={t('auth.setup.hostname')} hint={t('auth.setup.hostnameHint')}>
           {(id) => <Input id={id} autoComplete="off" value={hostname} onChange={(event) => setHostname(event.target.value)} placeholder={t('auth.setup.hostnamePlaceholder')} />}
         </FormField>
+        {apGate ? (
+          <FormField label={t('auth.setup.apPsk')} hint={t(apGate === 'required' ? 'auth.setup.apPskRequired' : 'auth.setup.apPskOptional')}>
+            {(id) => <Input id={id} autoComplete="new-password" minLength={8} maxLength={63} type="password" value={apPsk} onChange={(event) => setApPsk(event.target.value)} required={apGate === 'required'} />}
+          </FormField>
+        ) : null}
         <FormField label={t('auth.setup.password')} hint={t('auth.setup.passwordHint')}>
           {(id) => <Input id={id} autoComplete="new-password" minLength={8} type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />}
         </FormField>

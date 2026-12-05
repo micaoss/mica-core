@@ -177,11 +177,12 @@ pub struct WifiApSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ApSecurity {
     /// WPA2 with a pre-shared key.
-    #[default]
     #[serde(rename = "wpa2-psk")]
     Wpa2Psk,
     /// WPA2 and WPA3 (SAE) side by side, with management frames protected
-    /// when the client can.
+    /// when the client can: a WPA2-only client still joins with the key. The
+    /// default; a radio that cannot run SAE as an access point gets WPA2.
+    #[default]
     #[serde(rename = "wpa2-wpa3")]
     Wpa2Wpa3,
     /// No key at all: anyone in range can join.

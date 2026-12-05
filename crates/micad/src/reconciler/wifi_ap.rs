@@ -4,7 +4,7 @@
 //! effects, in this order:
 //!
 //! - `/etc/hostapd/<interface>.conf` is rendered from `wifi.ap`. It carries the
-//!   WPA2 pre-shared key, so it is written at 0600.
+//!   pre-shared key, so it is written at 0600.
 //! - a networkd `.network` unit for the interface is rendered, carrying the
 //!   AP-side address and `DHCPServer=yes`. An access point clients can
 //!   associate with but which hands out no address is an access point nothing
@@ -13,7 +13,7 @@
 //!   for.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -26,6 +26,7 @@ use super::systemd::{Systemd, UnitControl, is_active, is_enabled};
 use crate::device_code;
 use crate::fswrite::write_config_if_changed;
 use crate::identity;
+use crate::openrc::{Commands, Host};
 
 mod pause;
 mod render;
@@ -137,12 +138,15 @@ pub struct WifiApReconciler<C: UnitControl, R: NetworkReload> {
     reloader: R,
     /// Whether hostapd can select a channel itself, for channel 0.
     acs: bool,
-    /// The root the device code and the product secret are read under;
-    /// `None` reads neither.
+    /// The root the device code is read under, for the default SSID; `None`
+    /// reads none.
     device_root: Option<PathBuf>,
     /// Where hostapd is asked whether its channel selection finished; `None`
     /// does not ask.
     acs_watch: Option<AcsWatch>,
+    /// The root and the commands the radio is asked through whether it runs
+    /// SAE as an access point; `None` cannot ask, so `wpa2-wpa3` runs as WPA2.
+    radio: Option<(PathBuf, Arc<dyn Commands>)>,
     /// Why channel selection failed, once it has. Until micad restarts --
     /// normally the next boot -- channel 0 is then the country's first
     /// channel rather than another survey that fails the same way.
@@ -160,12 +164,10 @@ struct AcsWatch {
 /// Where the access point's key comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PskSource {
-    /// `wifi.ap.psk`.
+    /// `wifi.ap.psk`, the user's key.
     Settings,
-    /// The device code under the product secret, the key on the label
-    /// (`docs/factory-ap-key.md`).
-    Derived,
-    /// The per-device key generated on STATE.
+    /// The per-device key generated on STATE at first boot, used only while
+    /// the device is unclaimed.
     Generated,
 }
 
@@ -173,11 +175,15 @@ impl PskSource {
     fn as_str(self) -> &'static str {
         match self {
             Self::Settings => "settings",
-            Self::Derived => "derived",
             Self::Generated => "generated",
         }
     }
 }
+
+/// Why an access point the settings turn on is not running: the device is
+/// claimed and its user set no key, and the generated key is only for an
+/// unclaimed device (`docs/factory-ap-key.md`).
+pub const KEY_REQUIRED: &str = "key_required";
 
 impl<C: UnitControl, R: NetworkReload> WifiApReconciler<C, R> {
     /// Create an access-point reconciler writing hostapd configuration into
@@ -201,8 +207,17 @@ impl<C: UnitControl, R: NetworkReload> WifiApReconciler<C, R> {
             acs: false,
             device_root: None,
             acs_watch: None,
+            radio: None,
             acs_failed: Mutex::new(None),
         }
+    }
+
+    /// Ask the radio under `root`, through `commands`, whether it runs SAE as
+    /// an access point.
+    #[must_use]
+    pub fn with_radio(mut self, root: PathBuf, commands: Arc<dyn Commands>) -> Self {
+        self.radio = Some((root, commands));
+        self
     }
 
     /// Whether hostapd can select a channel itself.
@@ -212,7 +227,7 @@ impl<C: UnitControl, R: NetworkReload> WifiApReconciler<C, R> {
         self
     }
 
-    /// Read the device code and the product secret under `root`.
+    /// Read the device code under `root`, for the default SSID.
     #[must_use]
     pub fn with_device_root(mut self, root: PathBuf) -> Self {
         self.device_root = Some(root);
@@ -275,6 +290,7 @@ impl<C: UnitControl> WifiApReconciler<C, NoReload> {
         .with_acs(production_acs())
         .with_device_root(PathBuf::from("/"))
         .with_acs_watch(PathBuf::from(CONTROL_DIR), ACS_WAIT, ACS_POLL)
+        .with_radio(PathBuf::from("/"), Arc::new(Host))
     }
 }
 
@@ -319,6 +335,7 @@ impl WifiApReconciler<super::enabled::Saved<Systemd>, Networkd> {
         .with_acs(production_acs())
         .with_device_root(PathBuf::from("/"))
         .with_acs_watch(PathBuf::from(CONTROL_DIR), ACS_WAIT, ACS_POLL)
+        .with_radio(PathBuf::from("/"), Arc::new(Host))
     }
 }
 
@@ -431,34 +448,60 @@ impl<C: UnitControl, R: NetworkReload> WifiApReconciler<C, R> {
         })
     }
 
-    /// The pre-shared key the access point should use, and where it came from.
+    /// The pre-shared key the access point should use, and where it came
+    /// from; `None` on a claimed device whose user set no key, which keeps the
+    /// access point off.
     ///
-    /// `wifi.ap.psk` when the operator set one. Otherwise the key derived from
-    /// the device code under the product secret, which the device's label
-    /// prints, claimed or not. Otherwise the per-device key generated on STATE
-    /// at first boot. There is
-    /// deliberately no constant fallback: the signed rootfs is byte-identical
-    /// on every device, so a baked default would be one WiFi key for the
-    /// entire fleet.
-    fn resolve_psk(&self, settings: &Settings, code: Option<&str>) -> Result<(String, PskSource)> {
+    /// `wifi.ap.psk` when the user set one. Otherwise, only while the device
+    /// is unclaimed, the per-device key generated on STATE at first boot. There
+    /// is deliberately no constant fallback: the signed rootfs is
+    /// byte-identical on every device, so a baked default would be one WiFi key
+    /// for the entire fleet.
+    fn resolve_psk(&self, settings: &Settings) -> Result<Option<(String, PskSource)>> {
         if let Some(psk) = &settings.wifi.ap.psk {
-            return Ok((psk.clone(), PskSource::Settings));
+            return Ok(Some((psk.clone(), PskSource::Settings)));
         }
-        if let (Some(code), Some(root)) = (code, &self.device_root) {
-            match device_code::product_secret(root) {
-                Ok(secret) => return Ok((device_code::key_of(&secret, code), PskSource::Derived)),
-                Err(reason) => tracing::warn!(%reason, "no derived access-point key"),
-            }
+        if settings.access.web_admin.is_some() {
+            return Ok(None);
         }
         identity::read_ap_psk(&self.state_dir)
             .context("read the per-device access-point key")?
-            .map(|psk| (psk, PskSource::Generated))
+            .map(|psk| Some((psk, PskSource::Generated)))
             .ok_or_else(|| {
                 anyhow!(
                     "wifi.ap.psk is unset and this device has no access-point key on STATE; \
                      a fleet-wide default is not an option"
                 )
             })
+    }
+
+    /// The security the access point runs, and why it is not the one asked
+    /// for. `wpa2-wpa3` needs SAE in access-point mode and a passphrase:
+    /// without either it runs as `wpa2-psk`, which every WPA2 client joins.
+    async fn effective_security(
+        &self,
+        ap: &WifiApSettings,
+        psk: Option<&str>,
+    ) -> (ApSecurity, Option<&'static str>) {
+        if ap.security != ApSecurity::Wpa2Wpa3 {
+            return (ap.security, None);
+        }
+        if psk.is_some_and(is_raw_pmk) {
+            return (ApSecurity::Wpa2Psk, Some("raw_pmk"));
+        }
+        let info = match &self.radio {
+            Some((root, commands)) => {
+                crate::network_state::phy_info(root, commands.as_ref(), &ap.interface).await
+            }
+            None => None,
+        };
+        match info {
+            Some(info) if crate::network_state::ap_security(&info).contains(&"wpa2-wpa3") => {
+                (ApSecurity::Wpa2Wpa3, None)
+            }
+            Some(_) => (ApSecurity::Wpa2Psk, Some("no_sae")),
+            None => (ApSecurity::Wpa2Psk, Some("sae_unknown")),
+        }
     }
 
     /// Write the service's environment and udhcpd's configuration; report
@@ -590,8 +633,9 @@ impl<C: UnitControl, R: NetworkReload> Reconciler for WifiApReconciler<C, R> {
     }
 
     fn reads(&self) -> &'static [&'static str] {
-        // The clients are handed the global DNS servers while they are on.
-        &["dns"]
+        // The clients are handed the global DNS servers while they are on, and
+        // the claim decides whether the generated key may still be used.
+        &["dns", "access"]
     }
 
     async fn apply(&self, settings: &Settings) -> Result<serde_json::Value> {
@@ -625,6 +669,17 @@ impl<C: UnitControl, R: NetworkReload> Reconciler for WifiApReconciler<C, R> {
             }));
         }
 
+        // A claimed device runs its access point only on its user's key: the
+        // generated one is for first contact. Without one the access point is
+        // stopped, as `off` stops it, and the state says why.
+        let key = if up && ap.security != ApSecurity::Open {
+            self.resolve_psk(settings)?
+        } else {
+            None
+        };
+        let held = up && ap.security != ApSecurity::Open && key.is_none();
+        let up = up && !held;
+
         // The configuration is rendered only while the access point is meant to
         // run. Unlike the station's, it cannot be rendered "for later": its key
         // comes from STATE, and a device that has not been provisioned yet has
@@ -633,21 +688,20 @@ impl<C: UnitControl, R: NetworkReload> Reconciler for WifiApReconciler<C, R> {
         let mut config_changed = false;
         let mut psk_source = None;
         let mut rendered_with = None;
+        let mut security = (ap.security, None);
         let acs = self.acs && self.acs_failure().is_none();
         if up {
             let ssid = ssid.as_deref().ok_or_else(|| {
                 anyhow!("wifi.ap.ssid is unset and this device has no identity to derive one from")
             })?;
-            let psk = match ap.security {
-                ApSecurity::Open => None,
-                _ => {
-                    let (psk, source) = self.resolve_psk(settings, code.as_deref())?;
-                    psk_source = Some(source.as_str());
-                    Some(psk)
-                }
-            };
+            let psk = key.map(|(psk, source)| {
+                psk_source = Some(source.as_str());
+                psk
+            });
+            security = self.effective_security(ap, psk.as_deref()).await;
             let ap = WifiApSettings {
                 channel: resolve_channel(ap, acs),
+                security: security.0,
                 ..ap.clone()
             };
             let rendered = render_config(&ap, ssid, psk.as_deref())?;
@@ -689,6 +743,7 @@ impl<C: UnitControl, R: NetworkReload> Reconciler for WifiApReconciler<C, R> {
             self.record_acs_failure(&detail);
             let fallback = WifiApSettings {
                 channel: resolve_channel(ap, false),
+                security: security.0,
                 ..ap.clone()
             };
             write_config_if_changed(
@@ -725,6 +780,7 @@ impl<C: UnitControl, R: NetworkReload> Reconciler for WifiApReconciler<C, R> {
             "mode": mode_str(ap.mode),
             "interface": ap.interface,
             "accessPoint": access_point.as_str(),
+            "reason": held.then_some(KEY_REQUIRED),
             "ssid": ssid,
             "ssidSource": ssid_source,
             "pskSource": psk_source,
@@ -733,7 +789,8 @@ impl<C: UnitControl, R: NetworkReload> Reconciler for WifiApReconciler<C, R> {
             "countryCode": ap.country_code,
             "address": ap.address,
             "secured": ap.security != ApSecurity::Open,
-            "security": ap.security,
+            "security": security.0,
+            "securityReason": security.1,
             "config": config_path.display().to_string(),
             "networkdUnit": networkd_unit,
             "unit": unit,

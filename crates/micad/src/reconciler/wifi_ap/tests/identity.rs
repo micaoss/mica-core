@@ -1,4 +1,4 @@
-//! The SSID and key derived from the device's identity.
+//! The SSID derived from the device's identity, and where the key comes from.
 
 use super::*;
 
@@ -136,8 +136,9 @@ pub(super) async fn a_device_with_no_key_anywhere_refuses_rather_than_using_a_co
 
 // ---- the device code ----------------------------------------------------
 
-/// A device root whose eMMC carries the first documented vector's CID, and
-/// whose product secret is `0x00..=0x1f`.
+/// A device root whose eMMC carries the first documented vector's CID. It
+/// also holds a file where the product secret used to be, which nothing
+/// reads any more.
 fn device_root(dir: &Path) -> PathBuf {
     let root = dir.join("root");
     let mmc = root.join("sys/block/mmcblk0/device");
@@ -147,9 +148,9 @@ fn device_root(dir: &Path) -> PathBuf {
     let conf = root.join(device_code::CONFIG_PATH);
     std::fs::create_dir_all(conf.parent().unwrap()).unwrap();
     std::fs::write(&conf, "source=emmc-cid\n").unwrap();
-    let secret = root.join(device_code::SECRET_PATH);
-    std::fs::write(&secret, (0u8..32).collect::<Vec<_>>()).unwrap();
-    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let stale = root.join("usr/share/mica/ap-secret");
+    std::fs::write(&stale, (0u8..32).collect::<Vec<_>>()).unwrap();
+    std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o600)).unwrap();
     root
 }
 
@@ -161,87 +162,114 @@ fn unset_ap() -> WifiApSettings {
     }
 }
 
-#[tokio::test]
-pub(super) async fn an_unclaimed_device_with_a_code_uses_the_labelled_ssid_and_key() {
-    let dir = tempfile::tempdir().unwrap();
-    let (reconciler, paths) = fixture(dir.path(), "inactive", "disabled");
-    let reconciler = reconciler.with_device_root(device_root(dir.path()));
-    seed_ap_psk(&paths.state_dir, SECRET_PSK);
-
-    let state = reconciler.apply(&settings_with(unset_ap())).await.unwrap();
-
-    assert_eq!(state["ssid"], json!("mica-789Z"));
-    assert_eq!(state["pskSource"], json!("derived"));
-    let rendered = std::fs::read_to_string(&paths.config).unwrap();
-    assert!(rendered.contains("ssid=mica-789Z\n"), "{rendered}");
-    assert!(
-        rendered.contains("wpa_passphrase=U8A5TU7RT6A6E8TV\n"),
-        "{rendered}"
-    );
-}
-
-#[tokio::test]
-pub(super) async fn a_claimed_device_keeps_the_derived_key_until_a_key_is_set() {
-    let dir = tempfile::tempdir().unwrap();
-    let (reconciler, paths) = fixture(dir.path(), "inactive", "disabled");
-    let reconciler = reconciler.with_device_root(device_root(dir.path()));
-    seed_ap_psk(&paths.state_dir, SECRET_PSK);
-    let mut settings = settings_with(unset_ap());
+fn claimed(mut settings: Settings) -> Settings {
     settings.access.web_admin = Some(micad_settings::WebAdminSettings {
         password_hash: "$argon2id$x".to_string(),
     });
-
-    let state = reconciler.apply(&settings).await.unwrap();
-
-    assert_eq!(
-        state["ssid"],
-        json!("mica-789Z"),
-        "the SSID stays the label's"
-    );
-    assert_eq!(
-        state["pskSource"],
-        json!("derived"),
-        "claiming changes nothing about the key"
-    );
-    let rendered = std::fs::read_to_string(&paths.config).unwrap();
-    assert!(
-        rendered.contains("wpa_passphrase=U8A5TU7RT6A6E8TV\n"),
-        "{rendered}"
-    );
+    settings
 }
 
+/// An unclaimed device runs its access point on the code's SSID and the key
+/// generated at first boot; nothing is derived from a product secret, even
+/// with one on the root.
 #[tokio::test]
-pub(super) async fn a_set_key_wins_over_the_derived_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let (reconciler, _paths) = fixture(dir.path(), "inactive", "disabled");
-    let reconciler = reconciler.with_device_root(device_root(dir.path()));
-
-    let state = reconciler
-        .apply(&settings_with(WifiApSettings {
-            ssid: None,
-            ..lab_ap()
-        }))
-        .await
-        .unwrap();
-
-    assert_eq!(state["pskSource"], json!("settings"));
-}
-
-#[tokio::test]
-pub(super) async fn a_secret_others_can_read_derives_nothing() {
+pub(super) async fn an_unclaimed_device_uses_the_code_s_ssid_and_the_generated_key() {
     let dir = tempfile::tempdir().unwrap();
     let (reconciler, paths) = fixture(dir.path(), "inactive", "disabled");
-    let root = device_root(dir.path());
-    std::fs::set_permissions(
-        root.join(device_code::SECRET_PATH),
-        std::fs::Permissions::from_mode(0o644),
-    )
-    .unwrap();
-    let reconciler = reconciler.with_device_root(root);
+    let reconciler = reconciler.with_device_root(device_root(dir.path()));
     seed_ap_psk(&paths.state_dir, SECRET_PSK);
 
     let state = reconciler.apply(&settings_with(unset_ap())).await.unwrap();
 
     assert_eq!(state["ssid"], json!("mica-789Z"));
     assert_eq!(state["pskSource"], json!("generated"));
+    assert_eq!(state["reason"], json!(null));
+    let rendered = std::fs::read_to_string(&paths.config).unwrap();
+    assert!(rendered.contains("ssid=mica-789Z\n"), "{rendered}");
+    assert!(
+        rendered.contains(&format!("wpa_passphrase={SECRET_PSK}\n")),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("U8A5TU7RT6A6E8TV"),
+        "a key was derived from the product secret: {rendered}"
+    );
+}
+
+/// After the claim the generated key is no longer used: without a key of the
+/// user's the access point is stopped and the state says why.
+#[tokio::test]
+pub(super) async fn a_claimed_device_without_a_key_of_its_own_stops_the_access_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let (reconciler, paths) = fixture(dir.path(), "active", "enabled");
+    let reconciler = reconciler.with_device_root(device_root(dir.path()));
+    seed_ap_psk(&paths.state_dir, SECRET_PSK);
+
+    let state = reconciler
+        .apply(&claimed(settings_with(unset_ap())))
+        .await
+        .unwrap();
+
+    assert_eq!(state["accessPoint"], json!("stopped"));
+    assert_eq!(state["reason"], json!(KEY_REQUIRED));
+    assert_eq!(state["pskSource"], json!(null));
+    assert_eq!(state["mode"], json!("always"), "the stored mode is kept");
+    assert!(!paths.networkd().exists());
+    let calls = reconciler.control.calls().join(" ");
+    assert!(calls.contains("stop hostapd@wlan0.service"), "{calls}");
+    assert!(!state.to_string().contains(SECRET_PSK));
+}
+
+/// The user's key brings the claimed device's access point back.
+#[tokio::test]
+pub(super) async fn a_claimed_device_runs_its_access_point_on_the_user_s_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let (reconciler, paths) = fixture(dir.path(), "inactive", "disabled");
+    let reconciler = reconciler.with_device_root(device_root(dir.path()));
+    seed_ap_psk(&paths.state_dir, SECRET_PSK);
+
+    let state = reconciler
+        .apply(&claimed(settings_with(WifiApSettings {
+            ssid: None,
+            ..lab_ap()
+        })))
+        .await
+        .unwrap();
+
+    assert_eq!(state["pskSource"], json!("settings"));
+    assert_eq!(state["reason"], json!(null));
+    let rendered = std::fs::read_to_string(&paths.config).unwrap();
+    assert!(
+        rendered.contains("wpa_passphrase=labsecret1\n"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains(SECRET_PSK), "{rendered}");
+}
+
+/// An open access point is the user's explicit choice and needs no key.
+#[tokio::test]
+pub(super) async fn a_claimed_device_s_open_access_point_still_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (reconciler, paths) = fixture(dir.path(), "inactive", "disabled");
+
+    let state = reconciler
+        .apply(&claimed(settings_with(WifiApSettings {
+            psk: None,
+            security: ApSecurity::Open,
+            ..lab_ap()
+        })))
+        .await
+        .unwrap();
+
+    assert_eq!(state["accessPoint"], json!("applied"));
+    assert_eq!(state["reason"], json!(null));
+    assert!(paths.config.exists());
+}
+
+/// The claim changes `access`, so the access point is applied again then.
+#[test]
+pub(super) fn a_write_to_access_applies_the_access_point_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (reconciler, _paths) = fixture(dir.path(), "inactive", "disabled");
+    assert!(reconciler.reads().contains(&"access"));
 }

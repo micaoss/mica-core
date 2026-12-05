@@ -421,7 +421,7 @@ describe('the Wi-Fi tab', () => {
     expect(screen.getByRole('button', { name: 'Scan' }).hasAttribute('disabled')).toBe(true)
   })
 
-  it('starts an access point without a password of its own, on the key on the label', async () => {
+  it('starts an access point without sending a password, keeping the stored one', async () => {
     const fetch = stubFetch({ ...networkRoutes(), '/api/v1/wifi/ap': { ...accessPoint(), psk: undefined }, 'PUT /api/v1/wifi': () => jsonResponse({ taskId: 'roles' }, 202) })
     open('wifi')
     await screen.findByText('marina')
@@ -435,17 +435,17 @@ describe('the Wi-Fi tab', () => {
     expect((bodyOf(fetch, 'PUT', '/api/v1/wifi') as { ap: { psk?: string } }).ap.psk).toBeUndefined()
   })
 
-  it('recommends a password of its own while the access point runs on the key on the label', async () => {
-    stubFetch({ ...networkRoutes(), '/api/v1/wifi/ap': accessPoint('always'), '/api/v1/state/wifiAp': { pskSource: 'derived' } })
+  it('says the access point is off until it has a password of its own', async () => {
+    stubFetch({ ...networkRoutes(), '/api/v1/wifi/ap': accessPoint('always'), '/api/v1/state/wifiAp': { accessPoint: 'stopped', reason: 'key_required', pskSource: null } })
     open('wifi')
-    expect(await screen.findByText('The access point still uses the password on the label. Set a password of your own.')).toBeTruthy()
+    expect(await screen.findByText('The access point is off until you set a password of your own.')).toBeTruthy()
   })
 
-  it('says nothing about the label once the access point has a password of its own', async () => {
-    stubFetch({ ...networkRoutes(), '/api/v1/wifi/ap': accessPoint('always'), '/api/v1/state/wifiAp': { pskSource: 'settings' } })
+  it('says nothing once the access point has a password of its own', async () => {
+    stubFetch({ ...networkRoutes(), '/api/v1/wifi/ap': accessPoint('always'), '/api/v1/state/wifiAp': { pskSource: 'settings', reason: null } })
     open('wifi')
     expect(await screen.findByText('No clients are connected.')).toBeTruthy()
-    expect(screen.queryByText(/password on the label/)).toBeNull()
+    expect(screen.queryByText(/password of your own/)).toBeNull()
   })
 
   it('starts the access point with one write of both roles', async () => {

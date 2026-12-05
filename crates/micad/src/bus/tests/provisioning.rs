@@ -62,23 +62,23 @@ pub(super) async fn wifi_writes_are_refused_while_a_session_holds_the_radio() {
     );
 }
 
-/// BLE's `ap`: the access point while it is on, with the key on the label
-/// only while the device is unclaimed and runs on it. A key the user set is
-/// never sent, and none after the claim.
+/// BLE's `ap`: the access point while it is on, with the key generated at
+/// first boot only while the device is unclaimed and runs on it. A key the
+/// user set is never sent, and none after the claim.
 #[test]
-pub(super) fn the_label_key_is_shown_over_ble_only_while_unclaimed() {
+pub(super) fn the_generated_key_is_shown_over_ble_only_while_unclaimed() {
     use crate::bus::provisioning::ap_status;
     use serde_json::json;
-    let derived = json!({ "ssid": "mica-JXHD", "pskSource": "derived" });
-    let label = || Some("W3Q3ZERVUME6L2ZV".to_string());
+    let generated = json!({ "ssid": "mica-JXHD", "pskSource": "generated" });
+    let key = || Some("W3Q3ZERVUME6L2ZV".to_string());
 
-    assert_eq!(ap_status(false, false, Some(&derived), label), None);
+    assert_eq!(ap_status(false, false, Some(&generated), key), None);
     assert_eq!(
-        ap_status(true, false, Some(&derived), label),
+        ap_status(true, false, Some(&generated), key),
         Some(json!({ "on": true, "ssid": "mica-JXHD", "psk": "W3Q3ZERVUME6L2ZV" }))
     );
     assert_eq!(
-        ap_status(true, true, Some(&derived), label),
+        ap_status(true, true, Some(&generated), key),
         Some(json!({ "on": true, "ssid": "mica-JXHD", "psk": null }))
     );
     let own = json!({ "ssid": "Harbour AP", "pskSource": "settings" });

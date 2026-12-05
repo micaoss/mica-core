@@ -66,6 +66,11 @@ pub(super) fn validate_country_code(country_code: &str) -> Result<()> {
     ))
 }
 
+/// Whether `psk` is a raw PMK, which serves WPA2 only.
+pub(super) fn is_raw_pmk(psk: &str) -> bool {
+    psk.len() == RAW_PMK_LEN && psk.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 /// Encode `psk` as a hostapd key directive, including the key name.
 ///
 /// A 64-character hex string is a raw 256-bit PMK and is emitted as

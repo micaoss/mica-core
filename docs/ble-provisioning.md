@@ -266,13 +266,13 @@ Events with no `id` answer no command: `status`, when `start` asked for it, carr
   rest of the flow.
 - `ap`, present while the access point is on: `{"on": true, "ssid": "mica-JXHD", "psk":
   "W3Q3ZERVUME6L2ZV"}`, so a phone can join the hotspot and reach the console for the claim
-  without any other network. `ssid` is the one it broadcasts. `psk` is the key on the label, and
-  only while the device is unclaimed and the access point runs on that key (`pskSource`
-  `derived`, `docs/factory-ap-key.md`); otherwise it is null. A key the user set is never sent,
-  and after the claim `psk` is null. The label key is a first-contact credential: anyone with the
-  product's public image and the printed code derives it, and a BLE peer is in radio range of the
-  access point anyway, so sending it adds no exposure beyond the unclaimed window. The pushed
-  `status` event carries `ap` the same way.
+  without any other network. `ssid` is the one it broadcasts. `psk` is the key the device drew at
+  first boot, and only while the device is unclaimed and the access point runs on that key
+  (`pskSource` `generated`, `docs/factory-ap-key.md`); otherwise it is null. A key the user set is
+  never sent, and after the claim `psk` is null. A BLE peer is in radio range of the access point
+  anyway, so sending it in the unclaimed window gives it nothing a phone next to the device could
+  not use. `ap` is absent while a claimed device's access point is stopped for want of a key of
+  the user's. The pushed `status` event carries `ap` the same way.
 
 `scanWifi`
 - The device begins a scan when a phone connects and answers with networks scanned at most 30

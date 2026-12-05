@@ -5560,7 +5560,7 @@
           "actions"
         ],
         "summary": "First-run setup: set the admin password and, optionally, a hostname and\nnetwork entries.",
-        "description": "**Unauthenticated**, because it creates the device's first credential.\nAnswers **409** once a password exists, which closes it permanently.\n\nOn a device with a device code a network caller's body carries it as\n`deviceCode`, and a wrong one counts in the login backoff; a product with\n`CLAIM_DEVICE_CODE=off` asks for none and ignores one sent\n(`GET /api/v1/session` says which). Root on apid's local socket is asked\nfor no code on any product.\n\nThe claim sets no access-point key: the key on the label keeps applying\nuntil one is set (`docs/factory-ap-key.md`). An `apPsk` member a client\nstill sends is ignored.\n\nEverything is validated before anything is written; a rejected request\nleaves the device untouched and still in setup mode. On success the writes\nrun in the order hostname, network, then `access`.\n\nAnswers **201** with the browser session's CSRF token. It mints no API\ntoken: see [`SetupResult`].",
+        "description": "**Unauthenticated**, because it creates the device's first credential.\nAnswers **409** once a password exists, which closes it permanently.\n\nOn a device with a device code a network caller's body carries it as\n`deviceCode`, and a wrong one counts in the login backoff; a product with\n`CLAIM_DEVICE_CODE=off` asks for none and ignores one sent\n(`GET /api/v1/session` says which). Root on apid's local socket is asked\nfor no code on any product.\n\n`apPsk` sets the access point's key with the claim. Without it the access\npoint stops once the device is claimed, since the key generated at first\nboot is only for an unclaimed device (`docs/factory-ap-key.md`); a network\ncaller whose address is on the access point's subnet must send it, so the\nclaim never cuts its own connection.\n\nEverything is validated before anything is written; a rejected request\nleaves the device untouched and still in setup mode. On success the writes\nrun in the order hostname, network, then `access`.\n\nAnswers **201** with the browser session's CSRF token. It mints no API\ntoken: see [`SetupResult`].",
         "operationId": "api_v1_setup",
         "requestBody": {
           "content": {
@@ -5624,7 +5624,7 @@
             }
           },
           "422": {
-            "description": "The body is not this shape, `deviceCode` is missing from a network caller on a device whose claim asks for its code, the password is under 8 bytes, the hostname is not a hostname, a `network` key is not an interface name, a static address is not IPv4 CIDR notation, or a relational rule refuses the resulting map -- a VLAN parent or a bridge port that is not a declared entry, a bridge port carrying addressing, a port claimed twice (`validation_failed`); or micad rejected a write (`settings_rejected`). Nothing is written on any of them",
+            "description": "`apPsk` is missing from a caller on the access point's subnet, whom the claim would otherwise cut off (`ap_key_required`); or the body is not this shape, `apPsk` is not a WPA key, `deviceCode` is missing from a network caller on a device whose claim asks for its code, the password is under 8 bytes, the hostname is not a hostname, a `network` key is not an interface name, a static address is not IPv4 CIDR notation, or a relational rule refuses the resulting map -- a VLAN parent or a bridge port that is not a declared entry, a bridge port carrying addressing, a port claimed twice (`validation_failed`); or micad rejected a write (`settings_rejected`). Nothing is written on any of them",
             "content": {
               "application/json": {
                 "schema": {
@@ -14432,6 +14432,13 @@
           "state"
         ],
         "properties": {
+          "apPsk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In setup only, while the access point is on: `required` when the claim\nmust carry the access point's key (`apPsk`), the caller being on the\naccess point, which stops at the claim without one; `optional`\notherwise."
+          },
           "csrfToken": {
             "type": [
               "string",
@@ -14477,6 +14484,13 @@
           "password"
         ],
         "properties": {
+          "apPsk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The access point's key, the user's own (`wifi.ap.psk`), written with\nthe claim. A claimed device runs its access point only on such a key,\nso without one the access point stops once the device is claimed; a\ncaller that reached the console over the access point must send one."
+          },
           "deviceCode": {
             "type": [
               "string",

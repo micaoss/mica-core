@@ -178,6 +178,10 @@ pub struct MicadService {
     /// The root the device code is read under (`GetDeviceCode`); `None`
     /// reads nothing, on the same rule.
     device_root: Option<std::path::PathBuf>,
+    /// The STATE directory holding the access point's generated key, which
+    /// BLE provisioning and the login prompt show while the device is
+    /// unclaimed; `None` shows none, on the same rule.
+    ap_key_dir: Option<std::path::PathBuf>,
     /// Where the UDP socket tables are read (`udp`, `udp6`), for a tunnel's
     /// port a service holds; `None` holds none, on the same rule.
     proc_net: Option<std::path::PathBuf>,
@@ -373,6 +377,7 @@ impl MicadService {
             system_info: Arc::new(UnavailableSystemInfo),
             telemetry: Arc::new(UnavailableTelemetry),
             device_root: None,
+            ap_key_dir: None,
             proc_net: None,
             factory_reset: None,
             rollback_record: None,

@@ -12,6 +12,7 @@ mod identity;
 mod openrc;
 mod render;
 mod safety;
+mod security;
 mod units;
 
 /// Golden render of [`lab_ap`] with an explicit SSID and key.
@@ -120,7 +121,7 @@ fn seed_ap_psk(state_dir: &Path, psk: &str) {
 }
 
 /// The access point the golden render describes: explicit SSID, explicit
-/// key, a non-default channel and a non-default regulatory domain so the
+/// key, WPA2 alone, a non-default channel and a non-default regulatory domain so the
 /// golden file cannot pass by matching the struct defaults.
 fn lab_ap() -> WifiApSettings {
     WifiApSettings {
@@ -129,6 +130,7 @@ fn lab_ap() -> WifiApSettings {
         psk: Some("labsecret1".to_string()),
         channel: 11,
         country_code: "DE".to_string(),
+        security: ApSecurity::Wpa2Psk,
         ..WifiApSettings::default()
     }
 }

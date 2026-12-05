@@ -1,15 +1,12 @@
-//! The device code, and the access point's default key derived from it.
+//! The device code, and the access point's default SSID derived from it.
 //!
 //! The code names the device by its hardware: a digest of one value the board
 //! declares in [`CONFIG_PATH`], which survives reflashing. A board whose
 //! hardware holds no secret (a cloud VM) declares `random`: a seed micad
 //! draws once from the kernel's CSPRNG and keeps root-only on DATA
-//! ([`RANDOM_PATH`]), so a factory reset that formats DATA makes a new code. The default
-//! access-point key is an HMAC of the code under the product's secret
-//! ([`SECRET_PATH`]), so the label side derives the same key offline from the
-//! printed code (`docs/factory-ap-key.md`). The secret ships in a public
-//! image: the key is a first-contact credential, used only while the device
-//! is unclaimed.
+//! ([`RANDOM_PATH`]), so a factory reset that formats DATA makes a new code.
+//! The SSID is a public function of the code, so a label tool prints it from
+//! the code alone (`docs/factory-ap-key.md`).
 
 use std::path::{Path, PathBuf};
 
@@ -24,23 +21,16 @@ pub const RANDOM_PATH: &str = "mnt/data/meta/device-code";
 /// What the login prompt says instead of a `random` code, which only who
 /// can log in and become root reads.
 pub const RANDOM_HINT: &str = "run `sudo mica internal device-code` after login";
-/// The product secret the default access-point key is derived under.
-pub const SECRET_PATH: &str = "usr/share/mica/ap-secret";
-/// The fewest bytes a product secret holds.
-pub const MIN_SECRET_BYTES: usize = 32;
 
-/// The 32 characters a code and a key are spelled in: digits and capitals
+/// The 32 characters a code and an SSID are spelled in: digits and capitals
 /// without `0`, `O`, `1` and `I`.
 const ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 /// Characters of a code before its check character.
 const DATA_CHARS: usize = 10;
-/// Characters of a derived key.
-const KEY_CHARS: usize = 16;
 /// Characters of the default SSID's suffix.
 const SSID_CHARS: usize = 4;
 const CODE_DOMAIN: &[u8] = b"mica-device-code-v1";
 const SSID_DOMAIN: &[u8] = b"mica-ssid-v1";
-const KEY_DOMAIN: &[u8] = b"mica-ap-psk-v1";
 /// The largest source value read.
 const MAX_SOURCE_BYTES: u64 = 4096;
 
@@ -384,57 +374,6 @@ pub fn ssid_of(code: &str) -> String {
     format!("mica-{}", String::from_utf8(suffix).unwrap_or_default())
 }
 
-/// The default access-point key of `code` under `secret`.
-#[must_use]
-pub fn key_of(secret: &[u8], code: &str) -> String {
-    let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, secret);
-    let mut context = aws_lc_rs::hmac::Context::with_key(&key);
-    context.update(KEY_DOMAIN);
-    context.update(b"\0");
-    context.update(code.as_bytes());
-    let tag = context.sign();
-    tag.as_ref()[..KEY_CHARS]
-        .iter()
-        .map(|byte| char::from(ALPHABET[usize::from(byte % 32)]))
-        .collect()
-}
-
-/// A product secret file's key bytes: the file without one trailing newline.
-///
-/// # Errors
-/// It cannot be read or holds fewer than [`MIN_SECRET_BYTES`].
-pub fn secret_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    let mut bytes = std::fs::read(path)
-        .map_err(|err| format!("{} could not be read: {err}", path.display()))?;
-    if bytes.last() == Some(&b'\n') {
-        bytes.pop();
-    }
-    if bytes.len() < MIN_SECRET_BYTES {
-        return Err(format!(
-            "{} holds fewer than {MIN_SECRET_BYTES} bytes",
-            path.display()
-        ));
-    }
-    Ok(bytes)
-}
-
-/// The image's product secret under `root`, readable by its owner only.
-///
-/// # Errors
-/// It is missing, too short, or readable by others.
-pub fn product_secret(root: &Path) -> Result<Vec<u8>, String> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let path = root.join(SECRET_PATH);
-    let mode = std::fs::metadata(&path)
-        .map_err(|err| format!("{} could not be read: {err}", path.display()))?
-        .permissions()
-        .mode();
-    if mode & 0o077 != 0 {
-        return Err(format!("{} is readable by others", path.display()));
-    }
-    secret_bytes(&path)
-}
-
 /// The device code of the device under `root`.
 ///
 /// # Errors
@@ -446,16 +385,6 @@ pub fn device_code(root: &Path) -> Result<DeviceCode, String> {
         code: code_of(source, &raw),
         source,
     })
-}
-
-/// The key the label prints for the device under `root`: its code under the
-/// product secret.
-///
-/// # Errors
-/// The device has no code, or no usable secret.
-pub fn label_key(root: &Path) -> Result<String, String> {
-    let code = device_code(root)?;
-    Ok(key_of(&product_secret(root)?, &code.code))
 }
 
 /// Whether the console's claim asks a device under `root` that has a code
@@ -505,7 +434,7 @@ pub fn announce(root: &Path, issue: &Path) -> Option<String> {
             None
         }
     };
-    if let Err(err) = put_issue(issue, issue_text(code.as_deref(), &[]).as_deref()) {
+    if let Err(err) = put_issue(issue, issue_text(code.as_deref(), None, &[]).as_deref()) {
         tracing::warn!(path = %issue.display(), error = %err, "the login prompt could not be written");
     }
     code
@@ -540,13 +469,22 @@ pub fn console_lines(
         .collect()
 }
 
-/// The login prompt's lines: the device code, when there is one, and a
-/// `Console:` line per URL. None when there is neither.
-pub fn issue_text(code: Option<&str>, consoles: &[String]) -> Option<String> {
-    if code.is_none() && consoles.is_empty() {
+/// The login prompt's lines: the device code, when there is one; the access
+/// point's SSID and key, while an unclaimed device's access point runs on
+/// the key generated at first boot; and a `Console:` line per URL. None when
+/// there is none of them.
+pub fn issue_text(
+    code: Option<&str>,
+    wifi: Option<(&str, &str)>,
+    consoles: &[String],
+) -> Option<String> {
+    if code.is_none() && wifi.is_none() && consoles.is_empty() {
         return None;
     }
     let mut text = code.map_or_else(String::new, |code| format!("Device code: {code}\n"));
+    if let Some((ssid, key)) = wifi {
+        text.push_str(&format!("Wi-Fi: {ssid}\nWi-Fi key: {key}\n"));
+    }
     for console in consoles {
         text.push_str(&format!("Console: {console}\n"));
     }
@@ -555,7 +493,8 @@ pub fn issue_text(code: Option<&str>, consoles: &[String]) -> Option<String> {
 }
 
 /// `text` at `path`, replaced whole, since a getty never reads half a file;
-/// or no file when there is no text.
+/// or no file when there is no text. Root's alone: the text can carry the
+/// access point's key, and the getty that shows it runs as root.
 pub fn put_issue(path: &Path, text: Option<&str>) -> std::io::Result<()> {
     let Some(text) = text else {
         return match std::fs::remove_file(path) {
@@ -567,7 +506,17 @@ pub fn put_issue(path: &Path, text: Option<&str>) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let staged = path.with_extension("issue.tmp");
-    std::fs::write(&staged, text)?;
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let _ = std::fs::remove_file(&staged);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&staged)?
+            .write_all(text.as_bytes())?;
+    }
     std::fs::rename(&staged, path)
 }
 
@@ -583,24 +532,6 @@ pub fn device_code_main() -> anyhow::Result<()> {
             std::process::exit(1);
         }
     }
-}
-
-/// `mica internal derive-ap-key --secret FILE CODE`: print the default SSID and key a
-/// device with `CODE` has under the product secret in `FILE`.
-pub fn derive_ap_key_main(args: &[String]) -> anyhow::Result<()> {
-    const USAGE: &str = "usage: mica internal derive-ap-key --secret FILE CODE";
-    let (secret, code) = match args {
-        [flag, file, code] if flag == "--secret" => (file, code),
-        _ => {
-            eprintln!("{USAGE}");
-            std::process::exit(2);
-        }
-    };
-    let code = parse_code(code).map_err(anyhow::Error::msg)?;
-    let secret = secret_bytes(Path::new(secret)).map_err(anyhow::Error::msg)?;
-    println!("ssid={}", ssid_of(&code));
-    println!("psk={}", key_of(&secret, &code));
-    Ok(())
 }
 
 #[cfg(test)]

@@ -403,6 +403,7 @@ async fn serve() -> anyhow::Result<()> {
         service = service.with_system_info(Arc::new(system_info::HostSystemInfo::production()));
         service = service.with_telemetry(Arc::new(telemetry::SysfsTelemetry::production()));
         service = service.with_device_root(std::path::PathBuf::from("/"));
+        service = service.with_ap_key_dir(state_dir_for(&settings_path));
         service = service.with_proc_net(std::path::PathBuf::from("/proc/net"));
         printed_code = device_code::announce(
             std::path::Path::new("/"),

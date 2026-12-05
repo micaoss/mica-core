@@ -393,10 +393,10 @@ test('captures the device code, BLE provisioning and the pairing window', async 
 })
 
 // N8: the claim is the device code, the administrator password and an
-// optional hostname, the same page however the device was reached; the
-// access point keeps the key on the label until one is set on the Wi-Fi
-// page, which says so.
-test('captures the N8 setup page and the label key notice in Chinese', async ({ page }, testInfo) => {
+// optional hostname, plus the access point's password when the device was
+// reached over it; a claimed device's access point stays off until it has a
+// password of the user's, which the Wi-Fi page says.
+test('captures the N8 setup page and the access point key notice in Chinese', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'chromium', 'one browser is enough for review captures')
   await page.addInitScript(() => localStorage.setItem('mica.ui.locale', 'zh-CN'))
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
@@ -412,31 +412,36 @@ test('captures the N8 setup page and the label key notice in Chinese', async ({ 
   await page.goto('./')
   await expect(page.getByRole('heading', { name: '设置你的设备' })).toBeVisible()
   await expect(page.getByText('标签上或设备控制台（串口/显示器登录提示）可见。输错只会让下次尝试稍作等待。')).toBeVisible()
-  await expect(page.getByLabel(/热点密钥/)).toHaveCount(0)
+  await expect(page.getByLabel('热点密码')).toHaveCount(0)
   await page.getByLabel('设备码').fill('DFN4-L34C-T8N')
   await page.getByLabel('主机名').fill('deck-7')
   await page.getByLabel('管理员密码').fill('harbour-pw-1')
   await page.getByLabel('确认密码').fill('harbour-pw-1')
   await page.screenshot({ path: testInfo.outputPath('n8-setup-network.png') })
 
-  // From the hotspot: a phone on the access point, the same page.
+  // From the hotspot: a phone on the access point, which must give it a
+  // password of its own, since the access point stops at the claim without.
+  await page.unroute('**/api/v1/session')
+  await page.route('**/api/v1/session', (route) => route.fulfill(json({ state: 'setup', apPsk: 'required' })))
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('./')
   await page.getByLabel('设备码').fill('DFN4-L34C-T8N')
+  await page.getByLabel('热点密码').fill('harbour-ap-1')
   await page.getByLabel('管理员密码').fill('harbour-pw-1')
   await page.getByLabel('确认密码').fill('harbour-pw-1')
   await page.screenshot({ path: testInfo.outputPath('n8-setup-hotspot.png'), fullPage: true })
   await page.getByRole('button', { name: '配置设备' }).click()
-  await expect.poll(() => posted).toEqual({ deviceCode: 'DFN4-L34C-T8N', password: 'harbour-pw-1' })
+  await expect.poll(() => posted).toEqual({ deviceCode: 'DFN4-L34C-T8N', password: 'harbour-pw-1', apPsk: 'harbour-ap-1' })
 
-  // Claimed, on the key on the label: the Wi-Fi page recommends its own.
+  // Claimed with no password of its own: the Wi-Fi page says the access
+  // point is off until it has one.
   await page.unroute('**/api/v1/session')
   await page.unroute('**/api/v1/setup')
   await mockNetworkBench(page)
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.route('**/api/v1/wifi/ap', (route) => route.fulfill(json({ ...(benchPayload('/api/v1/wifi/ap') as object), mode: 'always', ssid: null, psk: undefined })))
   await page.route('**/api/v1/wifi/client', (route) => route.fulfill(json({ enabled: false, interface: 'wlan0' })))
-  await page.route('**/api/v1/state/wifiAp', (route) => route.fulfill(json({ accessPoint: 'unchanged', ssid: 'mica-789Z', pskSource: 'derived' })))
+  await page.route('**/api/v1/state/wifiAp', (route) => route.fulfill(json({ accessPoint: 'stopped', reason: 'key_required', ssid: 'mica-789Z', pskSource: null })))
   await page.route('**/api/v1/network/status', (route) => {
     const status = benchPayload('/api/v1/network/status') as Record<string, unknown>
     return route.fulfill(json({
@@ -446,8 +451,8 @@ test('captures the N8 setup page and the label key notice in Chinese', async ({ 
     }))
   })
   await page.goto('./network?tab=wifi')
-  await expect(page.getByText('热点仍使用标签上的密码，建议设置自己的密码。')).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('n8-wifi-label-key.png'), fullPage: true })
+  await expect(page.getByText('在你设置自己的热点密码之前，热点保持关闭。')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('n8-wifi-key-required.png'), fullPage: true })
 })
 
 test('captures an access point on the fallback channel', async ({ page }, testInfo) => {

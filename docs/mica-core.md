@@ -149,7 +149,7 @@ One typed tree (`crates/micad-settings`), addressed by dot-paths:
 | `network.<iface>` | `kind` (`physical`, `vlan`, `bridge`, `wireguard`, `can`) and its block, DHCP (optionally with `dns`, servers used instead of the lease's; `dhcp` absent is false) or static addressing, routes, and `internet` (physical, bridge and VLAN entries, the radio's too, which holds the Wi-Fi client's addressing; absent is `true`, or `false` on a port the board declares internal, section 3.11): `false` keeps the interface off the default route, section 3.4; `probe`, the uplink's reachability check (below); a `can` entry has its block alone (below) |
 | `dns` | `global` (`enabled` and up to three IPv4 `servers`, kept while switched off) replaces every interface's servers; `staticRecords` (up to 100 `{id, hostname, address, comment?}`, the address IPv4 and the id unique) go into the hosts file |
 | `access` | SSH (switch, listen addresses, authorized keys), the console, who reaches the API and where it listens (`web`), LAN discovery (`mdns.enabled` and `ssdp.enabled`, sections 3.12 and 3.13; absent is the product's choice, and each is written only once set), whether the cloud's SSH users are administrators (`cloudAdmins.enabled`, section 3.14, on the same rule), the admin password hash, the device credential, API tokens, claim state |
-| `wifi` | `client` (the station, on by default, and its known networks) and `ap` (the access point, off by default). On a product with Wi-Fi, first-boot provisioning turns the access point on (`always`) and the station off, unless the tree already declares a network to join; its SSID and key are the label's (`docs/factory-ap-key.md`) |
+| `wifi` | `client` (the station, on by default, and its known networks) and `ap` (the access point, off by default). On a product with Wi-Fi, first-boot provisioning turns the access point on (`always`) and the station off, unless the tree already declares a network to join; its SSID is the device code's, and its key the one the device drew at first boot, used only while the device is unclaimed: a claimed device's access point runs only on `wifi.ap.psk` (`docs/factory-ap-key.md`). `ap.security` is `wpa2-wpa3` by default, WPA2 alone on a radio without SAE |
 | `container` | The engine switch (`enabled`) and the declared Compose projects (`projects`, section 3.9) |
 | `bluetooth` | The switch (on by default), the trust list, and `provisioning.autoWhenOffline` (BLE provisioning, `docs/ble-provisioning.md`; on by default). Documents that still carry `discoverable`, `alias` or `pin` load, and the keys are dropped at the next save |
 | `mqtt` | The switch, the broker listener (default `127.0.0.1:1883`), whether clients authenticate |
@@ -467,8 +467,9 @@ absence is reported with its reason rather than as a healthy reading:
   (6.3), then reboots after 3 s; the runkit carries it out at the next boot (6.5). Everything
   on DATA goes: STATE with the settings, the claim, the API tokens, the keys, the SSH host keys
   and the machine-id, the containers, `/srv`, `/mica` and the logs kept there. The
-  device code, derived from the hardware, is unchanged, so the device comes back unclaimed, on
-  its factory access point; a `random` code, whose seed is on DATA, is drawn again.
+  device code, derived from the hardware, is unchanged, so the device comes back unclaimed, its
+  access point on a newly drawn key, since the old one went with STATE; a `random` code, whose
+  seed is on DATA, is drawn again.
 
   The reset returns the device to the deployment that is running, which must be confirmed. The
   request and a snapshot of the files of DATA's `meta/` that describe SYSTEM (the firmware
@@ -983,7 +984,7 @@ administrator password. With apid off (`access.web.mode` `off`) those verbs exit
 | `doctor` | The diagnostic snapshot (section 4) |
 | `help` | The verbs, or one's usage |
 
-`mica internal device-code`, `mica internal derive-ap-key` and `mica internal board check` are
+`mica internal device-code` and `mica internal board check` are
 the build's and the factory's tools (`docs/factory-ap-key.md`, section 3.11); `mica help` does not
 list them. `micad` itself runs only `micad daemon` and `micad apid`, as their units do, and
 `--version`; any other word exits 2 and names the `mica` verb.
@@ -1229,11 +1230,14 @@ at `deviceCode`, a wrong one 403 `device_code_incorrect` and counts in the login
 is not claimed: 503 `device_code_unavailable`. A device without a code is claimed without one, and so is one whose
 product says `CLAIM_DEVICE_CODE=off` (section 3.2): its claim ignores a `deviceCode` sent anyway.
 `GET /api/v1/session` in setup carries `deviceCode`, `required` or `off`, and the setup page asks
-for the code only when it is `required`. The claim sets
-no access-point key; the key on the label keeps applying until one is set on the console's Wi-Fi
-page (`docs/factory-ap-key.md`), and an `apPsk` member a client still sends is ignored. The claim
-writes nothing under `wifi`; `docs/provisioning-flow.md` follows a device from first boot through
-BLE to the claim. Browsers exchange the
+for the code only when it is `required`. `apPsk`, the
+user's access-point key, is written with the claim as `wifi.ap.psk`. A claimed device runs its
+access point only on that key, so without it the access point stops at the claim; a caller on the
+access point's subnet while it is on must send it (422 `ap_key_required`), and `GET
+/api/v1/session` in setup carries `apPsk`, `required` or `optional`, while the access point is on
+(`docs/factory-ap-key.md`). Neither the key nor the password reaches a log line or the audit
+ring. The claim writes nothing else under `wifi`; `docs/provisioning-flow.md` follows a device
+from first boot through BLE to the claim. Browsers exchange the
 password for an HMAC-signed, HttpOnly session cookie and send the session's CSRF token on every
 mutation; automation uses bearer tokens `mica_<id>_<secret>`, stored as digests. Passwords are
 argon2id, failed logins back off persistently, and security-relevant actions go to an audit ring.

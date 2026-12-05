@@ -29,8 +29,10 @@ live state and leaves the tree as it is.
 Every boot then applies the whole tree. On a product with Bluetooth, before the access point
 first starts, micad scans once for the networks nearby with a supplicant of its own and keeps the
 list for a BLE session's `scanWifi`; the access point starts after the scan. The access point
-comes up under the label's SSID and key (`pskSource` `derived`). micad writes the device code to `/run/mica/device-code.issue`
-for the login prompt, with the console's URL at each address the device holds.
+comes up under the code's SSID and the key the device drew at first boot (`pskSource`
+`generated`). micad writes the device code, the access point's SSID and that key to
+`/run/mica/device-code.issue` for the login prompt, with the console's URL at each address the
+device holds.
 
 ## 2. Unclaimed
 
@@ -85,14 +87,19 @@ boots with what was last written.
 1. The device code and the login backoff gate it, unless the product turns the code off
    (`CLAIM_DEVICE_CODE=off`, `docs/mica-core.md` section 3.2); `409` once a password exists.
    Root on the device (`mica setup`, apid's local socket) is asked for no code on any product.
+   A caller on the access point's subnet while it is on must send `apPsk`, or the claim answers
+   `422` `ap_key_required`.
 2. `hostname` when the body has one: one write, applied by `hostname` and `dns`.
 3. `network` entries when the body has them: merged into the current map, one write, applied by
    `network` and `dns`. The console's setup page sends none.
-4. The whole `access` subtree, with `webAdmin` and the claim record, as one `Claim` write; the
-   apply runs `sshd` and `web`.
+4. The whole `access` subtree, with `webAdmin` and the claim record, and `wifi.ap.psk` when the
+   body has `apPsk`, as one `Claim` write; the apply runs `sshd`, `web` and `wifiAp`.
 
-The claim writes nothing under `wifi`: the radio's role, the networks and the access point's key
-stay as they are, and the label key keeps applying until one is set (`docs/factory-ap-key.md`).
+The claim writes nothing else under `wifi`: the radio's role and the networks stay as they are.
+The key drawn at first boot is for an unclaimed device only, so a claimed device's access point
+runs on `wifi.ap.psk` alone: without it the access point stops at the claim (`reason`
+`key_required`) and comes back when a key is set (`docs/factory-ap-key.md`). The login prompt's
+Wi-Fi lines go with the claim.
 It seeds no defaults and applies no board network. micad then ends any BLE session of the
 unclaimed device (`closing` `claimed_elsewhere`) and its hold, which puts back only what did not
 come up (section 3).
@@ -130,5 +137,6 @@ without Wi-Fi and Bluetooth has no other.
 | BLE Wi-Fi `failed` or still connecting, phone leaves, 2 minutes | access point on, the network removed |
 | BLE wired `up`, phone leaves without `finish` | the wired entry stays; the access point stays on |
 | BLE Wi-Fi `connected`, no claim, reboot | client on that network, access point off; the `unclaimed` window opens again |
-| Claim from the access point, no BLE | access point on with the label key |
+| Claim from the access point, no BLE | access point on with the key sent as `apPsk` |
+| Claim over a cable or BLE-joined Wi-Fi without `apPsk` | access point off until a key is set |
 | Cable, no BLE, claim from the address on the prompt | the port on DHCP, or on its link-local address with no server |

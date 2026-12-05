@@ -66,7 +66,7 @@ pub(crate) struct AccessPointDhcp {
 }
 
 /// An IPv4 CIDR as its address, subnet address and broadcast address.
-fn subnet_of(cidr: &str) -> Option<(u32, u32, u32)> {
+pub(super) fn subnet_of(cidr: &str) -> Option<(u32, u32, u32)> {
     let (address, prefix) = cidr.split_once('/')?;
     let address = u32::from(address.parse::<std::net::Ipv4Addr>().ok()?);
     let prefix = prefix.parse::<u32>().ok().filter(|prefix| *prefix <= 32)?;

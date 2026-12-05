@@ -165,7 +165,14 @@ impl MicadService {
             )));
         }
         let writes = parse_writes(&paths, &values_json)?;
-        self.refuse_while_wifi_locked(&paths)?;
+        // The access point's key the claim may carry is the user's own and no
+        // provisioning session sets one: it does not wait for that session.
+        let locked: Vec<String> = paths
+            .iter()
+            .filter(|path| path.as_str() != "wifi.ap.psk")
+            .cloned()
+            .collect();
+        self.refuse_while_wifi_locked(&locked)?;
         self.persist_claim(&writes).await.map_err(to_bus_error)?;
         for (path, value_json) in paths.iter().zip(&values_json) {
             Self::settings_changed(&emitter, path, value_json)

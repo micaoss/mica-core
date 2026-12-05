@@ -221,6 +221,14 @@ impl MicadService {
         self
     }
 
+    /// Read the access point's generated key under the STATE directory
+    /// `dir`, for first contact while the device is unclaimed.
+    #[must_use]
+    pub fn with_ap_key_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.ap_key_dir = Some(dir);
+        self
+    }
+
     /// Read the UDP socket tables under `dir` when a write sets a tunnel's
     /// listen port.
     #[must_use]

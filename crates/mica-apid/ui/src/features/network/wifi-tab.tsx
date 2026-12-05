@@ -78,9 +78,9 @@ export function WifiTab({ data, onEditing }: { data: NetworkData; onEditing: (ed
   const apOffered = port?.capabilities.ap !== false
   const [draft, setDraft] = useState<Draft>()
   const [confirming, setConfirming] = useState(false)
-  // Where the running access point's key comes from: `derived` is the key on
-  // the label, which applies until the user sets one here.
-  const apState = useQuery({ queryKey: ['state', 'wifiAp'], queryFn: () => api<{ pskSource?: string | null }>('/api/v1/state/wifiAp'), enabled: wifi.mode === 'ap', retry: false })
+  // Why the access point is not running: a claimed device runs it only on a
+  // key of the user's, set here.
+  const apState = useQuery({ queryKey: ['state', 'wifiAp'], queryFn: () => api<{ reason?: string | null }>('/api/v1/state/wifiAp'), enabled: wifi.mode === 'ap', retry: false })
   useEffect(() => { onEditing(draft !== undefined); return () => onEditing(false) }, [draft, onEditing])
   // A BLE provisioning session holds the radio: the device refuses Wi-Fi
   // writes (423) until it ends.
@@ -156,7 +156,7 @@ export function WifiTab({ data, onEditing }: { data: NetworkData; onEditing: (ed
   return (
     <>
       {locked ? <Callout tone="warning" title={t('network.wifi.locked')} /> : null}
-      {wifi.mode === 'ap' && apState.data?.pskSource === 'derived' ? <Callout tone="warning" title={t('network.wifi.labelKey')} /> : null}
+      {wifi.mode === 'ap' && apState.data?.reason === 'key_required' ? <Callout tone="warning" title={t('network.wifi.keyRequired')} /> : null}
       <Section title={t('network.wifi.state')}>
         <StateFacts data={data} />
       </Section>

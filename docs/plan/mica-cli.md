@@ -28,7 +28,7 @@ Facts below are from mica-core main 953e4fc, with mica-system-base and mica-buil
 | `micad ssdp` | `ssdp_cli.rs` (`status`, `on`, `off`) | bus |
 | `micad factory-reset` | `factory_reset_cli.rs` | bus `FactoryReset`, which checks the password with micad's own backoff (`admin_password.rs`) |
 | `micad diag` | `mica_apid::diag_main` | snapshot |
-| `micad device-code`, `micad derive-ap-key`, `micad board check` | `device_code.rs`, `board.rs` | local files |
+| `micad device-code`, `micad board check` | `device_code.rs`, `board.rs` | local files |
 
 The credential rules live in apid, not on the bus:
 
@@ -93,7 +93,7 @@ Passwords and PSKs are never taken from argv. They come from a prompt with echo 
 | `mica reboot`, `mica poweroff` | | bus `Reboot`, `PowerOff`, as `update --reboot` uses today |
 | `mica doctor` | the diagnostic snapshot, as `micad diag` | unchanged |
 | `mica help [verb]` | | |
-| `mica internal device-code` / `derive-ap-key --secret FILE CODE` / `board check FILE` | build and factory tools, not listed in `mica help` | unchanged |
+| `mica internal device-code` / `board check FILE` | build and factory tools, not listed in `mica help` | unchanged |
 
 `mica reboot` and `mica poweroff` use the bus, not apid's routes, so that they work with apid off. Neither surface writes an audit line for them today (`routes/power.rs` passes through to the same bus methods), so the rules stay the same.
 
@@ -137,7 +137,7 @@ Tasks (202 with a task id) are waited for by default, as `unit` and `ctr` do tod
 
 ## 7. Docs
 
-- `docs/mica-core.md`: one operator-command section (the verb table, routes, `--json`, exit codes, secret input), replacing the scattered `micad ctr`, `micad update`, `micad unit`, `micad web`, `micad mdns`, `micad ssdp`, `micad factory-reset`, `micad diag` and `micad device-code` mentions (21 lines). `docs/factory-ap-key.md` gets `mica internal device-code` and `mica internal derive-ap-key`.
+- `docs/mica-core.md`: one operator-command section (the verb table, routes, `--json`, exit codes, secret input), replacing the scattered `micad ctr`, `micad update`, `micad unit`, `micad web`, `micad mdns`, `micad ssdp`, `micad factory-reset`, `micad diag` and `micad device-code` mentions (21 lines). `docs/factory-ap-key.md` gets `mica internal device-code`.
 - The console's own hints (`ui/src/features/access/api-gone.tsx`, `web-panel.tsx`) change `micad web network` to `mica web network`, with i18n where the text is a resource.
 - `micad` and `mica` top-of-file docs in `main.rs` and in the Dockerfile comment.
 

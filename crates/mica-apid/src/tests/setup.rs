@@ -148,14 +148,17 @@ pub(super) async fn the_setup_route_is_the_one_api_route_that_takes_no_credentia
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
-// The route records the CLAIM, and the password reaches no line of the trail.
+// The route records the CLAIM, and neither the password nor the access
+// point's key reaches a line of the trail.
 #[tokio::test]
 pub(super) async fn the_api_setup_route_records_the_claim_and_no_credential() {
     let dir = TempDir::new().unwrap();
     let fake = Arc::new(FakeSettings::new(unconfigured_tree()));
     let router = app(AppState::new(fake, SIGNING_KEY).with_persistence(dir.path()));
 
-    let response = post_json(&router, SETUP_PATH, &full_setup_body(), None).await;
+    let mut body: serde_json::Value = serde_json::from_str(&full_setup_body()).unwrap();
+    body["apPsk"] = json!("audit-ap-key-77");
+    let response = post_json(&router, SETUP_PATH, &body.to_string(), None).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let cookie = session_cookie_value(&response);
     // The body carries the session's CSRF token and no credential of any
@@ -170,28 +173,92 @@ pub(super) async fn the_api_setup_route_records_the_claim_and_no_credential() {
         [("claim".to_string(), "completed".to_string())]
     );
     let raw = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
-    for secret in ["first-boot-pw", cookie.as_str()] {
+    for secret in ["first-boot-pw", "audit-ap-key-77", cookie.as_str()] {
         assert!(!raw.contains(secret), "the trail must not carry {secret}");
     }
 }
 
-// The claim is the administrator and nothing else: it sets no access-point
-// key, so the key on the label keeps applying until one is set on the Wi-Fi
-// page, and an `apPsk` member a client still sends is ignored.
+/// A setup request from the network peer `peer`.
+async fn post_setup_from(router: &Router, peer: &str, body: &str) -> Response<Body> {
+    let peer: std::net::SocketAddr = peer.parse().unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri(SETUP_PATH)
+        .header(CONTENT_TYPE, "application/json")
+        .extension(axum::extract::connect_info::ConnectInfo(peer))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    send(router, request).await
+}
+
+/// An unclaimed device whose access point is on at 192.168.4.1/24.
+fn tree_with_access_point() -> serde_json::Value {
+    let mut tree = unconfigured_tree();
+    tree["wifi"] = json!({ "ap": { "mode": "always", "address": "192.168.4.1/24" } });
+    tree
+}
+
+// `apPsk` is the user's own access-point key, written with the claim; a key
+// that is not a WPA key is refused before anything is written, and the
+// refusal names the rule, never the key.
 #[tokio::test]
-pub(super) async fn the_claim_sets_no_access_point_key() {
-    for body in [
-        json!({ "deviceCode": "DFN4-L34C-T8N", "password": "first-boot-pw" }),
-        json!({ "deviceCode": "DFN4-L34C-T8N", "password": "first-boot-pw", "apPsk": "typed-key-1" }),
-        json!({ "deviceCode": "DFN4-L34C-T8N", "password": "first-boot-pw", "apPsk": "short" }),
-    ] {
-        let (router, fake) = test_app(unconfigured_tree());
-        let response = post_json(&router, SETUP_PATH, &body.to_string(), None).await;
-        assert_eq!(response.status(), StatusCode::CREATED, "{body}");
-        let answer: serde_json::Value = serde_json::from_str(&body_string(response).await).unwrap();
-        assert!(answer.get("apPsk").is_none(), "{answer}");
-        assert_eq!(fake.set_paths(), vec!["access".to_string()], "{body}");
-    }
+pub(super) async fn the_claim_writes_the_access_point_key_it_is_given() {
+    let (router, fake) = test_app(unconfigured_tree());
+    let body = json!({ "deviceCode": "DFN4-L34C-T8N", "password": "first-boot-pw", "apPsk": "typed-key-1" });
+    let response = post_json(&router, SETUP_PATH, &body.to_string(), None).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let answer: serde_json::Value = serde_json::from_str(&body_string(response).await).unwrap();
+    assert!(answer.get("apPsk").is_none(), "{answer}");
+    assert_eq!(
+        fake.get_settings("wifi.ap.psk").await.unwrap(),
+        json!("typed-key-1")
+    );
+
+    let (router, fake) = test_app(unconfigured_tree());
+    let body =
+        json!({ "deviceCode": "DFN4-L34C-T8N", "password": "first-boot-pw", "apPsk": "short" });
+    let response = post_json(&router, SETUP_PATH, &body.to_string(), None).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let refusal = body_string(response).await;
+    assert!(refusal.contains("\"apPsk\""), "{refusal}");
+    assert!(!refusal.contains("short"), "{refusal}");
+    assert!(fake.set_paths().is_empty());
+}
+
+// The access point stops at the claim unless the user gave it a key, so a
+// caller on its subnet must send one: the claim never cuts its own link. A
+// caller elsewhere may leave it out.
+#[tokio::test]
+pub(super) async fn a_claim_over_the_access_point_must_carry_its_key() {
+    let bare = json!({ "deviceCode": "DFN4-L34C-T8N", "password": "first-boot-pw" }).to_string();
+
+    let (router, fake) = test_app(tree_with_access_point());
+    let response = post_setup_from(&router, "192.168.4.23:50123", &bare).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(envelope(response).await["code"], "ap_key_required");
+    assert!(fake.set_paths().is_empty());
+
+    let with_key = json!({ "deviceCode": "DFN4-L34C-T8N", "password": "first-boot-pw", "apPsk": "typed-key-1" });
+    let response = post_setup_from(&router, "192.168.4.23:50123", &with_key.to_string()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let (router, _) = test_app(tree_with_access_point());
+    let response = post_setup_from(&router, "192.168.1.40:50123", &bare).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::CREATED,
+        "a wired caller needs no key"
+    );
+
+    let mut off = tree_with_access_point();
+    off["wifi"]["ap"]["mode"] = json!("off");
+    let (router, _) = test_app(off);
+    let response = post_setup_from(&router, "192.168.4.23:50123", &bare).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::CREATED,
+        "no access point, no cut"
+    );
 }
 
 // The claim proves possession with the device code from the label: missing
@@ -340,7 +407,8 @@ impl tracing_subscriber::fmt::MakeWriter<'_> for LogCapture {
     }
 }
 
-// Passwords and the device code, right and wrong, never reach apid's log: a
+// Passwords, the access point's key and the device code, right and wrong,
+// never reach apid's log: a
 // log may be kept on DATA or forwarded off the device.
 #[tokio::test]
 pub(super) async fn a_claim_and_a_sign_in_log_no_secret() {
@@ -358,7 +426,9 @@ pub(super) async fn a_claim_and_a_sign_in_log_no_secret() {
         ("DFN4-L34C-T8N", "mk-sh0"),
         ("DFN4-L34C-T8N", "marker-admin-pw-6e2a"),
     ] {
-        let body = json!({ "deviceCode": code, "password": password }).to_string();
+        let body =
+            json!({ "deviceCode": code, "password": password, "apPsk": "marker-ap-key-91c" })
+                .to_string();
         post_json(&router, SETUP_PATH, &body, None).await;
     }
     for password in ["marker-bad-login-4d1", "marker-admin-pw-6e2a"] {
@@ -377,6 +447,7 @@ pub(super) async fn a_claim_and_a_sign_in_log_no_secret() {
         "mk-sh0",
         "marker-admin-pw-6e2a",
         "marker-bad-login-4d1",
+        "marker-ap-key-91c",
         "DFN4",
     ] {
         assert!(
@@ -384,4 +455,39 @@ pub(super) async fn a_claim_and_a_sign_in_log_no_secret() {
             "{marker} reached the log:\n{captured}"
         );
     }
+}
+
+// The setup page learns from the session whether to ask for the access
+// point's key: `required` over the access point, `optional` elsewhere while
+// it is on, nothing while it is off.
+#[tokio::test]
+pub(super) async fn the_session_says_whether_the_claim_asks_for_the_access_point_key() {
+    let session_from = |router: Router, peer: &'static str| async move {
+        let peer: std::net::SocketAddr = peer.parse().unwrap();
+        let request = Request::builder()
+            .uri("/api/v1/session")
+            .extension(axum::extract::connect_info::ConnectInfo(peer))
+            .body(Body::empty())
+            .unwrap();
+        let response = send(&router, request).await;
+        serde_json::from_str::<serde_json::Value>(&body_string(response).await).unwrap()
+    };
+    let (router, _) = test_app(tree_with_access_point());
+    assert_eq!(
+        session_from(router.clone(), "192.168.4.23:50123").await["apPsk"],
+        "required"
+    );
+    assert_eq!(
+        session_from(router, "192.168.1.40:50123").await["apPsk"],
+        "optional"
+    );
+    let mut off = tree_with_access_point();
+    off["wifi"]["ap"]["mode"] = json!("off");
+    let (router, _) = test_app(off);
+    assert!(
+        session_from(router, "192.168.4.23:50123")
+            .await
+            .get("apPsk")
+            .is_none()
+    );
 }

@@ -7,6 +7,9 @@ export interface SessionStatus {
   localAddress?: string
   /// In setup: whether the claim carries the device code.
   deviceCode?: 'required' | 'off'
+  /// In setup, while the access point is on: whether the claim must carry
+  /// the access point's key (`required` over the access point itself).
+  apPsk?: 'required' | 'optional'
 }
 
 /// A refused Compose file's problem, by service and field.

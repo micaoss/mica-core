@@ -23,6 +23,12 @@ pub(crate) struct SessionStatus {
     /// `off` when it carries none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) device_code: Option<&'static str>,
+    /// In setup only, while the access point is on: `required` when the claim
+    /// must carry the access point's key (`apPsk`), the caller being on the
+    /// access point, which stops at the claim without one; `optional`
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) ap_psk: Option<&'static str>,
     /// Returned only for an authenticated browser session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) csrf_token: Option<String>,
@@ -37,6 +43,7 @@ impl SessionStatus {
         Self {
             state: "setup",
             device_code: Some(device_code),
+            ap_psk: None,
             csrf_token: None,
             local_address: None,
         }
@@ -46,6 +53,7 @@ impl SessionStatus {
         Self {
             state: "unauthenticated",
             device_code: None,
+            ap_psk: None,
             csrf_token: None,
             local_address: None,
         }
@@ -55,6 +63,7 @@ impl SessionStatus {
         Self {
             state: "authenticated",
             device_code: None,
+            ap_psk: None,
             csrf_token: Some(csrf_token),
             local_address: None,
         }
@@ -80,6 +89,7 @@ pub(crate) struct SessionLoginRequest {
 )]
 pub(crate) async fn api_v1_session_status(
     State(state): State<AppState>,
+    Source(source): Source,
     local: Option<axum::Extension<crate::local_addr::LocalAddr>>,
     headers: HeaderMap,
 ) -> Response {
@@ -99,7 +109,18 @@ pub(crate) async fn api_v1_session_status(
             }
             _ => "required",
         };
-        return api_response(StatusCode::OK, SessionStatus::setup(gate));
+        // Unread, the setup page asks for no key: the claim reads it again.
+        let ap_psk = super::setup::ap_psk_gate(&state, super::setup::peer_ipv4(&source))
+            .await
+            .ok()
+            .flatten();
+        return api_response(
+            StatusCode::OK,
+            SessionStatus {
+                ap_psk,
+                ..SessionStatus::setup(gate)
+            },
+        );
     }
     let status = session::cookie_from_headers(&headers)
         .and_then(|cookie| state.sessions.csrf_token(&cookie))

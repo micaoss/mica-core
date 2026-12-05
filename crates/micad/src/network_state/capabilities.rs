@@ -185,6 +185,19 @@ pub fn ap_security(info: &PhyInfo) -> Vec<&'static str> {
     security
 }
 
+/// What `iw phy <phy> info` says about the radio behind `interface`; `None`
+/// when `iw` could not say.
+pub async fn phy_info(root: &Path, commands: &dyn Commands, interface: &str) -> Option<PhyInfo> {
+    let phy = mica_fs::read_trimmed(
+        &root
+            .join(super::NET_CLASS_DIR)
+            .join(interface)
+            .join("phy80211/name"),
+    )?;
+    let info = commands.run("iw", &["phy", &phy, "info"]).await.ok()?;
+    (info.code == 0).then(|| parse_phy_info(&info.stdout))
+}
+
 /// What the radio behind `interface` can do, as members of
 /// `capabilities.wifi`: `security`, `bands`, `acs`, `apClientConcurrent` and
 /// `channels`. `None` when `iw` could not say.
@@ -193,17 +206,7 @@ pub async fn wifi_capabilities(
     commands: &dyn Commands,
     interface: &str,
 ) -> Option<Value> {
-    let phy = mica_fs::read_trimmed(
-        &root
-            .join(super::NET_CLASS_DIR)
-            .join(interface)
-            .join("phy80211/name"),
-    )?;
-    let info = commands.run("iw", &["phy", &phy, "info"]).await.ok()?;
-    if info.code != 0 {
-        return None;
-    }
-    let info = parse_phy_info(&info.stdout);
+    let info = phy_info(root, commands, interface).await?;
     if !info.access_point {
         return Some(json!({
             "security": [],

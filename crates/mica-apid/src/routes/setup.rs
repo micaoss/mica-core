@@ -50,6 +50,12 @@ pub(crate) struct SetupRequest {
     /// Root on the local socket already holds the device, and sends none.
     #[serde(default, rename = "deviceCode")]
     pub(super) device_code: Option<String>,
+    /// The access point's key, the user's own (`wifi.ap.psk`), written with
+    /// the claim. A claimed device runs its access point only on such a key,
+    /// so without one the access point stops once the device is claimed; a
+    /// caller that reached the console over the access point must send one.
+    #[serde(default, rename = "apPsk")]
+    pub(super) ap_psk: Option<String>,
 }
 
 /// `POST /api/v1/setup` response body.
@@ -81,9 +87,11 @@ pub(crate) struct SetupResult {
 /// (`GET /api/v1/session` says which). Root on apid's local socket is asked
 /// for no code on any product.
 ///
-/// The claim sets no access-point key: the key on the label keeps applying
-/// until one is set (`docs/factory-ap-key.md`). An `apPsk` member a client
-/// still sends is ignored.
+/// `apPsk` sets the access point's key with the claim. Without it the access
+/// point stops once the device is claimed, since the key generated at first
+/// boot is only for an unclaimed device (`docs/factory-ap-key.md`); a network
+/// caller whose address is on the access point's subnet must send it, so the
+/// claim never cuts its own connection.
 ///
 /// Everything is validated before anything is written; a rejected request
 /// leaves the device untouched and still in setup mode. On success the writes
@@ -103,7 +111,7 @@ pub(crate) struct SetupResult {
         (status = 403, description = "`deviceCode` is not this device's code (`device_code_incorrect`)", body = ApiError),
         (status = 409, description = "The device already has an admin password, so it is not in setup mode (`already_configured`). Change the password with `POST /api/v1/actions/change-password`", body = ApiError),
         (status = 429, description = "Too many wrong device codes or logins; retry shortly (`login_throttled`)", body = ApiError),
-        (status = 422, description = "The body is not this shape, `deviceCode` is missing from a network caller on a device whose claim asks for its code, the password is under 8 bytes, the hostname is not a hostname, a `network` key is not an interface name, a static address is not IPv4 CIDR notation, or a relational rule refuses the resulting map -- a VLAN parent or a bridge port that is not a declared entry, a bridge port carrying addressing, a port claimed twice (`validation_failed`); or micad rejected a write (`settings_rejected`). Nothing is written on any of them", body = ApiError),
+        (status = 422, description = "`apPsk` is missing from a caller on the access point's subnet, whom the claim would otherwise cut off (`ap_key_required`); or the body is not this shape, `apPsk` is not a WPA key, `deviceCode` is missing from a network caller on a device whose claim asks for its code, the password is under 8 bytes, the hostname is not a hostname, a `network` key is not an interface name, a static address is not IPv4 CIDR notation, or a relational rule refuses the resulting map -- a VLAN parent or a bridge port that is not a declared entry, a bridge port carrying addressing, a port claimed twice (`validation_failed`); or micad rejected a write (`settings_rejected`). Nothing is written on any of them", body = ApiError),
         (status = 500, description = "Hashing the password failed (`hash_failed`), the stored `access` subtree could not be read (`settings_invalid`), or micad failed to write (`settings_io`, `micad_failed`)", body = ApiError),
         (status = 503, description = "The call to micad could not be made (`micad_unreachable`); carries `Retry-After`. Or the device's code, drawn on the device (`random`), cannot be read (`device_code_unavailable`): nothing claims it without the code", body = ApiError),
         (status = 504, description = "The bounded call to micad timed out (`micad_timeout`); the operation may still be running", body = ApiError),
@@ -183,6 +191,21 @@ pub(crate) async fn api_v1_setup(
             StatusCode::UNPROCESSABLE_ENTITY,
             ApiError::apid("validation_failed", HOSTNAME_RULES.to_string()).at("hostname"),
         );
+    }
+    // The message is the validator's, which names the rule and never the key.
+    if let Some(psk) = request.ap_psk.as_deref()
+        && let Err(message) = micad_settings::validate_wifi_psk(psk)
+    {
+        return api_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ApiError::apid("validation_failed", message).at(AP_PSK_FIELD),
+        );
+    }
+    if local.is_none()
+        && request.ap_psk.is_none()
+        && let Err(response) = refuse_cutting_off(&state, &source).await
+    {
+        return *response;
     }
     // The candidate tree and not the submitted entries, for the reason the
     // pane's comment gives and the network routes act on: every relational rule is
@@ -309,7 +332,10 @@ pub(crate) async fn api_v1_setup(
     // One `Claim`, which micad refuses when the device gained an administrator
     // meanwhile -- by a provisioning document, which this route's lock does
     // not cover.
-    let writes = vec![(ACCESS_PATH.to_string(), Value::Object(subtree))];
+    let mut writes = vec![(ACCESS_PATH.to_string(), Value::Object(subtree))];
+    if let Some(psk) = request.ap_psk.as_ref() {
+        writes.push((AP_PSK_PATH.to_string(), Value::String(psk.clone())));
+    }
     if let Err(err) = state.api.claim(&writes, &request.password).await {
         if is_already_claimed(&err) {
             state.audit.record(CLAIM_EVENT, "refused", &source);
@@ -339,6 +365,68 @@ pub(crate) async fn api_v1_setup(
         }),
     )
         .into_response()
+}
+
+/// The setup body's member carrying the access point's key, and the setting
+/// it is written to.
+const AP_PSK_FIELD: &str = "apPsk";
+const AP_PSK_PATH: &str = "wifi.ap.psk";
+
+/// The IPv4 address of the network peer `source` names; `None` for the local
+/// socket or a peer that is not IPv4.
+pub(super) fn peer_ipv4(source: &str) -> Option<std::net::Ipv4Addr> {
+    match source.parse::<std::net::SocketAddr>().ok()?.ip() {
+        std::net::IpAddr::V4(ip) => Some(ip),
+        std::net::IpAddr::V6(ip) => ip.to_ipv4_mapped(),
+    }
+}
+
+/// Whether the claim from `peer` asks for `apPsk`: `required` when the peer
+/// is on the access point's subnet while the access point is on, since the
+/// claim would stop the access point under it; `optional` for another peer
+/// while the access point is on; `None` while it is off.
+pub(super) async fn ap_psk_gate(
+    state: &AppState,
+    peer: Option<std::net::Ipv4Addr>,
+) -> anyhow::Result<Option<&'static str>> {
+    let ap = state.api.get_settings("wifi.ap").await?;
+    if ap
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_none_or(|mode| mode == "off")
+    {
+        return Ok(None);
+    }
+    let on_subnet = peer.is_some_and(|peer| {
+        ap.get("address")
+            .and_then(Value::as_str)
+            .and_then(super::wifi_ap::subnet_of)
+            .is_some_and(|(_, subnet, broadcast)| (subnet..=broadcast).contains(&u32::from(peer)))
+    });
+    Ok(Some(if on_subnet { "required" } else { "optional" }))
+}
+
+/// Refuse a claim without `apPsk` from `source` when [`ap_psk_gate`] says
+/// it is required.
+async fn refuse_cutting_off(state: &AppState, source: &str) -> Result<(), Box<Response>> {
+    let Some(peer) = peer_ipv4(source) else {
+        return Ok(());
+    };
+    let gate = match ap_psk_gate(state, Some(peer)).await {
+        Ok(gate) => gate,
+        Err(err) => return Err(Box::new(bus_api_error(&err, Some("wifi.ap")))),
+    };
+    if gate == Some("required") {
+        return Err(Box::new(api_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ApiError::apid(
+                "ap_key_required",
+                "this connection is over the access point, which stops at the claim unless it has a key of yours: send `apPsk`".to_string(),
+            )
+            .at(AP_PSK_FIELD),
+        )));
+    }
+    Ok(())
 }
 
 /// The possession check: `typed` must be the device's code when it has one.

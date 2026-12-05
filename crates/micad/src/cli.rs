@@ -422,7 +422,6 @@ fn doctor(args: &[String], json: bool) -> Result<()> {
 
 const INTERNAL_USAGE: &str = "\
 usage: mica internal device-code
-       mica internal derive-ap-key --secret FILE CODE
        mica internal board check FILE";
 
 /// `mica internal`: the build's and the factory's tools.
@@ -430,9 +429,6 @@ fn internal(args: &[String], json: bool) -> Result<()> {
     json_reads(json, false, "internal", INTERNAL_USAGE);
     match args {
         [tool] if tool == "device-code" => crate::device_code::device_code_main(),
-        [tool, rest @ ..] if tool == "derive-ap-key" => {
-            crate::device_code::derive_ap_key_main(rest)
-        }
         [tool, rest @ ..] if tool == "board" => crate::board::main(rest),
         _ => misuse("internal", "unknown tool", INTERNAL_USAGE),
     }
