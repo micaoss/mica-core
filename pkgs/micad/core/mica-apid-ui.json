@@ -1,8 +1,8 @@
 {
   "package": "mica-apid-ui",
-  "version": "0.0.11",
-  "sourceDateEpoch": 1796342400,
+  "version": "0.0.12",
+  "sourceDateEpoch": 1796601600,
   "features": ["ui"],
-  "needs": [{ "package": "micad", "min": "0.0.11", "max": "0.0.11" }],
+  "needs": [{ "package": "micad", "min": "0.0.12", "max": "0.0.12" }],
   "root": { "min": 1 }
 }

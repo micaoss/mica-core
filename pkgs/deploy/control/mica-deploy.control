@@ -1,6 +1,6 @@
 Package: mica-deploy
-Version: 0.0.11-1
-Source-Date-Epoch: 1796342400
+Version: 0.0.12-1
+Source-Date-Epoch: 1796601600
 Architecture: @ARCH@
 Maintainer: mica build <mica@example.invalid>
 Section: admin
