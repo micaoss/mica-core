@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# The runlevel cases: a member that keeps the default runlevel starting for
+# 15 s, as a slow network does; vm-ntpd needs it.
+
+description="Hold the default runlevel open"
+
+depend() {
+    need mica-kernfs
+}
+
+start() {
+    echo "VM hold begins at $(cut -d. -f1 /proc/uptime)" >/dev/console
+    sleep 15
+    echo "VM hold ends at $(cut -d. -f1 /proc/uptime)" >/dev/console
+}

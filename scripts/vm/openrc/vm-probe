@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+# The runlevel cases: micad's deferred apply, which starts a later member of
+# the default runlevel (vm-ntpd, as micad starts mica-ntpd) while OpenRC is
+# still starting that runlevel. In `runlevel-held` it holds vm-ntpd's
+# exclusive lock instead, as an rc-service of it does for a moment.
+
+description="micad's start of a runlevel member, in the default runlevel"
+
+depend() {
+    need mica-kernfs
+    before vm-hold
+}
+
+start() {
+    case "$(cat /harness/case)" in
+    runlevel-held)
+        mkdir -p /run/openrc/exclusive
+        flock -n /run/openrc/exclusive/vm-ntpd sleep 40 </dev/null >/dev/null 2>&1 &
+        echo "VM holding vm-ntpd's lock" >/dev/console
+        ;;
+    *)
+        nowait=
+        [ "$(cat /harness/case)" != runlevel-nowait ] || nowait=MICA_VM_NO_WAIT=1
+        env $nowait /harness/micad-tests --ignored --exact --nocapture --test-threads 1 \
+            openrc::units::tests::vm_a_start_during_the_runlevel </dev/null >/dev/console 2>&1 &
+        ;;
+    esac
+}

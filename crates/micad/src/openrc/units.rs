@@ -4,11 +4,23 @@
 //! template instance `a@b.service` is OpenRC's multiplexed `a.b`. Any other
 //! unit type has no OpenRC counterpart and is refused.
 //!
+//! No service is started, stopped, restarted or zapped while OpenRC starts or
+//! stops a runlevel. `openrc` starts a runlevel's members one by one, each
+//! under its exclusive lock (`/run/openrc/exclusive/<service>`), taken without
+//! waiting; when that lock is held by another `rc-service` -- micad starting
+//! `mica-ntpd` the moment the network is up -- it gives up on every member
+//! left, the health gate among them. So these verbs first wait, bounded, for
+//! OpenRC's markers (`rc.starting`, `rc.stopping`) to go; a member of the
+//! runlevel is then started already, and the verb is OpenRC's no-op. A wait
+//! that runs out is logged, and the verb goes ahead.
+//!
 //! Enablement is a no-op. `/etc/runlevels` is on the read-only root, and micad
 //! reconciles every service on every start, so a service it wants running is
 //! started each boot -- what runtime enablement gives it under systemd.
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 
@@ -18,6 +30,16 @@ use crate::reconciler::systemd::UnitControl;
 /// `rc-service <name> status` exit codes (openrc-run).
 const STATUS_STARTED: i32 = 0;
 const STATUS_CRASHED: i32 = 32;
+
+/// OpenRC's state directory.
+const SVCDIR: &str = "/run/openrc";
+/// What OpenRC keeps in [`SVCDIR`] while it starts or stops a runlevel.
+const RUNLEVEL_MARKERS: [&str; 2] = ["rc.starting", "rc.stopping"];
+/// How long a verb waits for a runlevel to finish: longer than a default
+/// runlevel takes, health gate included.
+const RUNLEVEL_WAIT: Duration = Duration::from_secs(120);
+/// How often the markers are looked at while waiting.
+const RUNLEVEL_POLL: Duration = Duration::from_millis(250);
 
 /// The service script a systemd unit name maps to.
 ///
@@ -43,12 +65,35 @@ pub fn service_name(unit: &str) -> Result<String> {
 #[derive(Clone)]
 pub struct OpenrcUnits {
     commands: Arc<dyn Commands>,
+    svcdir: PathBuf,
+    wait: Duration,
+    poll: Duration,
 }
 
 impl OpenrcUnits {
     /// Control through `commands`.
     pub fn new(commands: Arc<dyn Commands>) -> Self {
-        Self { commands }
+        Self {
+            commands,
+            svcdir: PathBuf::from(SVCDIR),
+            wait: RUNLEVEL_WAIT,
+            poll: RUNLEVEL_POLL,
+        }
+    }
+
+    /// OpenRC's state directory at `svcdir`, and a wait of `wait` polled every
+    /// `poll`, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_runlevel(
+        mut self,
+        svcdir: &std::path::Path,
+        wait: Duration,
+        poll: Duration,
+    ) -> Self {
+        self.svcdir = svcdir.to_path_buf();
+        self.wait = wait;
+        self.poll = poll;
+        self
     }
 
     /// Control through the host's `rc-service`.
@@ -62,7 +107,33 @@ impl OpenrcUnits {
         Ok(output.code)
     }
 
+    /// Whether OpenRC is starting or stopping a runlevel.
+    fn runlevel_changing(&self) -> bool {
+        RUNLEVEL_MARKERS
+            .iter()
+            .any(|marker| self.svcdir.join(marker).exists())
+    }
+
+    /// Wait until OpenRC starts or stops no runlevel, at most `self.wait`.
+    async fn runlevel_settled(&self, unit: &str, verb: &str) {
+        let deadline = tokio::time::Instant::now() + self.wait;
+        while self.runlevel_changing() {
+            if tokio::time::Instant::now() >= deadline {
+                tracing::warn!(
+                    unit,
+                    verb,
+                    waited_s = self.wait.as_secs(),
+                    "OpenRC is still starting or stopping a runlevel; going ahead"
+                );
+                return;
+            }
+            tokio::time::sleep(self.poll).await;
+        }
+    }
+
     async fn verb(&self, unit: &str, verb: &str) -> Result<()> {
+        service_name(unit)?;
+        self.runlevel_settled(unit, verb).await;
         let code = self.rc_service(unit, verb).await?;
         anyhow::ensure!(code == 0, "rc-service {unit} {verb} exited {code}");
         Ok(())

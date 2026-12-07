@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# The runlevel cases: a default-runlevel member micad starts too, as
+# mica-ntpd, which needs the network.
+
+description="A member micad starts"
+
+depend() {
+    need vm-hold
+}
+
+start() {
+    echo "VM ntpd started at $(cut -d. -f1 /proc/uptime)" >/dev/console
+}

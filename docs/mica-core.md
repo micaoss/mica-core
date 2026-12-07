@@ -343,6 +343,16 @@ every lookup goes to them whichever uplink is active.
 Services are driven through one trait (`UnitControl`): systemd over D-Bus, with runtime
 enablement; on OpenRC, `rc-service` (`x.service` is `x`, `a@b.service` is `a.b`), with enablement
 a no-op because `/etc/runlevels` is read-only and micad starts what it wants on every boot.
+On OpenRC no service is started, stopped, restarted or zapped while OpenRC starts or stops a
+runlevel (`/run/openrc/rc.starting` or `rc.stopping` exists): `openrc` takes each member's
+exclusive lock without waiting and, when another `rc-service` holds it, gives up on every member
+left, the health gate among them. The verb waits up to 120 s for the runlevel to finish (a
+member is then started already, and starting it again is a no-op), then goes ahead with a
+warning. `status` takes no lock and does not wait. The health gate's calls to micad (`GetState`,
+`ReportHealth`) take no lock a waiting apply holds, so the wait never delays the gate.
+Every reconciler that starts a service is deferred, so micad's own start in the default
+runlevel never waits on it. Under systemd start jobs are queued and merged by the manager, so
+nothing waits there.
 
 ### 3.5 D-Bus
 

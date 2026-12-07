@@ -11,6 +11,18 @@
 #              finishes it, no kernel reboot cuts it short
 #   confirmed  a counted boot confirmed before confirmS: left alone
 #   plain      a boot of an uncounted entry: the deadline exits at once
+#   runlevel   a counted boot whose default runlevel is held open while micad's
+#              unit control starts a later member of it (vm-ntpd, as micad
+#              starts mica-ntpd): the start waits for the runlevel, every
+#              member starts, and the last one confirms the boot
+#   runlevel-held
+#              the same runlevel with vm-ntpd's exclusive lock held, as an
+#              rc-service of it holds it for a moment: OpenRC gives up on
+#              every member left, nothing confirms, the deadline fails the boot
+#   runlevel-nowait
+#              `runlevel` with micad's start not waiting, as before the wait:
+#              the start runs while OpenRC still starts the runlevel (whether
+#              it collides is a race; only the timing is checked)
 set -euo pipefail
 work=/work
 confirm_s=120
@@ -20,6 +32,16 @@ system_uuid=6b3b3f4e-6c1d-4c3e-9b55-0a8f4a8e6a11
 data_uuid=0c6a1d2e-3f4b-4a5c-8d6e-7f8091a2b3c4
 cargo build --locked -q -p mica-deploy --bin mica-deploy
 bin=/target/debug/mica-deploy
+# The runlevel cases run micad's unit control from its test binary.
+for case in "$@"; do
+    case "$case" in runlevel*)
+        tests=$(cargo test --locked -p micad --lib --no-run 2>&1 |
+            sed -n 's/.*Executable unittests src\/lib.rs (\(.*\))$/\1/p' | tail -n 1)
+        objcopy --strip-debug "$tests" "$work/micad-tests"
+        break
+        ;;
+    esac
+done
 
 # An EFI variable as efivarfs takes it: attributes, then the UTF-16 string
 # with its terminator. systemd-boot sets its variables volatile before the
@@ -77,6 +99,14 @@ run_case() {
         install -m 0755 /vm/openrc/vm-slow "$root/etc/init.d/vm-slow"
         ln -s /etc/init.d/vm-slow "$root/etc/runlevels/default/"
     fi
+    case "$case" in runlevel*)
+        install -m 0755 "$work/micad-tests" "$root/harness/micad-tests"
+        for service in vm-probe vm-hold vm-ntpd vm-after; do
+            install -m 0755 "/vm/openrc/$service" "$root/etc/init.d/$service"
+            ln -s "/etc/init.d/$service" "$root/etc/runlevels/default/"
+        done
+        ;;
+    esac
     echo INIT=openrc >"$root/usr/lib/mica/product.conf"
     printf 'PARTUUID=%s /boot vfat ro,noatime,nosuid,nodev,noexec,umask=0077 0 0\nPARTUUID=%s /mnt/data ext4 noatime 0 2\n' \
         "$esp_uuid" "$data_uuid" >"$root/etc/fstab"
@@ -107,7 +137,7 @@ EOF
         -kernel /vm/bzImage -initrd "$dir/root.cpio.gz" \
         -append "console=ttyS0 rdinit=/harness-init panic=-1" 2>&1 \
         | tr -d '\r' | sed -u 's/\x1b\[[0-9;?]*[A-Za-z]//g' >"$dir/console.log" || :
-    grep -E '^VM|mica-trial-deadline|reboot: |PID1' "$dir/console.log" | sed "s/^/[$case] /"
+    grep -E '^VM|mica-trial-deadline|reboot: |PID1|flock' "$dir/console.log" | sed "s/^/[$case] /"
     check "$case" "$dir/console.log"
 }
 
@@ -117,11 +147,16 @@ refuse() { ! grep -q -e "$2" "$1" || { echo "FAIL: present: $2"; return 1; }; }
 # A held trial failed at confirmS and rebooted by the init's orderly shutdown.
 failed_by_the_init() {
     local log=$1
-    expect "$log" 'VM deadline-alive=yes' &&
-        expect "$log" 'mica-trial-deadline: mica-deploy: the trial was not confirmed within 120s; failing the boot' &&
+    expect "$log" 'VM deadline-alive=yes' && expect "$log" 'VM shutting down, softlevel=shutdown' &&
+        failed_at_the_deadline "$log"
+}
+
+# The same, whatever ran in the default runlevel.
+failed_at_the_deadline() {
+    local log=$1
+    expect "$log" 'mica-trial-deadline: mica-deploy: the trial was not confirmed within 120s; failing the boot' &&
         expect "$log" 'mica-trial-deadline: {"retired":false}' &&
         expect "$log" 'PID1: Received "reboot" from FIFO' &&
-        expect "$log" 'VM shutting down, softlevel=shutdown' &&
         expect "$log" 'reboot: Restarting system' && refuse "$log" 'the kernel does'
 }
 
@@ -147,6 +182,23 @@ check() {
             expect "$log" 'mica-trial-deadline: {"confirmed":true,"trial":false}' &&
             expect "$log" 'VM_TEST_END' && expect "$log" 'reboot: Power down' &&
             refuse "$log" 'reboot: Restarting system'
+        ;;
+    runlevel)
+        expect "$log" 'VM probe runs rc-service vm-ntpd start at [0-9]* with rc.starting gone' &&
+            expect "$log" 'VM probe start ok' && expect "$log" 'VM ntpd started' &&
+            expect "$log" 'VM after started' && expect "$log" 'VM gate ran' &&
+            expect "$log" "VM confirmed mica-$id.conf" &&
+            expect "$log" 'mica-trial-deadline: {"confirmed":true,"trial":false}' &&
+            expect "$log" 'VM_TEST_END' && expect "$log" 'reboot: Power down' &&
+            refuse "$log" 'Call to flock failed' && refuse "$log" 'reboot: Restarting system'
+        ;;
+    runlevel-held)
+        expect "$log" "VM holding vm-ntpd's lock" && expect "$log" 'VM hold ends' &&
+            expect "$log" 'Call to flock failed' && refuse "$log" 'VM after started' &&
+            refuse "$log" 'VM gate ran' && failed_at_the_deadline "$log"
+        ;;
+    runlevel-nowait)
+        expect "$log" 'VM probe runs rc-service vm-ntpd start at [0-9]* with rc.starting present'
         ;;
     plain)
         expect "$log" 'mica-trial-deadline: {"trial":false}' && expect "$log" 'VM deadline-alive=no' &&

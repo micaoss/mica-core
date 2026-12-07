@@ -2,7 +2,8 @@
 # The case's checks, in the default runlevel: whether the trial deadline still
 # runs once sysinit and boot are done; in the `confirmed` case, the confirm's
 # change to the ESP (the deployment's entry loses its counter) well before
-# confirmS; then, past confirmS, the end of a boot nothing rebooted.
+# confirmS, and in the runlevel cases at once, as the health gate's, the last
+# member; then, past confirmS, the end of a boot nothing rebooted.
 
 description="Trial deadline VM checks"
 
@@ -16,16 +17,19 @@ start() {
     else
         echo "VM deadline-alive=no"
     fi >/dev/console
+    case "$(cat /harness/case)" in runlevel*) echo "VM gate ran at $(cut -d. -f1 /proc/uptime)" ;; esac >/dev/console
     (
-        if [ "$(cat /harness/case)" = confirmed ]; then
-            sleep 20
+        case "$(cat /harness/case)" in
+        confirmed | runlevel*)
+            [ "$(cat /harness/case)" != confirmed ] || sleep 20
             mount -o remount,rw /boot
             for entry in /boot/loader/entries/mica-*+*.conf; do
                 mv "$entry" "${entry%%+*}.conf"
             done
             mount -o remount,ro /boot
             echo "VM confirmed $(ls /boot/loader/entries)" >/dev/console
-        fi
+            ;;
+        esac
         end=$(($(cat /harness/confirm-s) + 30))
         while [ "$(cut -d. -f1 /proc/uptime)" -lt "$end" ]; do sleep 5; done
         echo "VM_TEST_END" >/dev/console

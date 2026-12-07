@@ -6,7 +6,8 @@
 #                (systemd guest: DNS following through networkd and resolved)
 #   trial-openrc mica-deploy's trial deadline on an OpenRC root under OVMF
 #                (openrc-init, Base's sysinit and boot services, the ESP
-#                mounted only in the boot runlevel): deadline.sh's cases
+#                mounted only in the boot runlevel): deadline.sh's cases,
+#                runlevel-nowait only when named
 # usage: MICA_VM_KERNEL=<bzImage> scripts/vm/run.sh failover|dns-systemd|trial-openrc [<case>...]
 # The OpenRC guest takes Base's services from mica-system-base at the tag
 # MICA_VM_BASE_TAG (default 20261114-1225).
@@ -24,7 +25,7 @@ name=$1
 shift
 command=(/vm/inside.sh "$guest" "$test")
 if [ "$guest" = openrc ]; then
-    [ "$#" -gt 0 ] || set -- held hang slow confirmed plain
+    [ "$#" -gt 0 ] || set -- held hang slow confirmed plain runlevel runlevel-held
     command=(/vm/deadline.sh "$@")
 fi
 for tool in docker tar; do command -v "$tool" >/dev/null; done

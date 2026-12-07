@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# The runlevel cases: a member after vm-ntpd, which OpenRC starts only if it
+# did not give up on the runlevel there.
+
+description="A later member"
+
+depend() {
+    after vm-ntpd
+}
+
+start() {
+    echo "VM after started at $(cut -d. -f1 /proc/uptime)" >/dev/console
+}
