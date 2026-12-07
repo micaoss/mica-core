@@ -1865,7 +1865,7 @@ fn trial_deadline(policy: &Policy, receipt: &BootReceipt, keys: &[[u8; 32]]) -> 
     };
     let on_trial = || store.on_trial(&receipt.deployment_id, &core, trial.as_ref(), keys);
     let waited = Instant::now();
-    let _lock = loop {
+    let lock = loop {
         match store.lock() {
             Ok(lock) => break lock,
             Err(error) if error.is::<SharedDataFailure>() => return unreachable(error),
@@ -1882,9 +1882,14 @@ fn trial_deadline(policy: &Policy, receipt: &BootReceipt, keys: &[[u8; 32]]) -> 
     say(&format!(
         "mica-deploy: the trial was not confirmed within {confirm_s}s; failing the boot"
     ));
-    match writable(policy.board.boot, false, || {
+    let recorded = writable(policy.board.boot, false, || {
         fail_boot(&store, receipt, &core, trial.as_ref())
-    }) {
+    });
+    // Nothing more is written: the store and its lock go before the reboot is
+    // asked for, so the shutdown finds no holder on DATA.
+    drop(lock);
+    drop(store);
+    match recorded {
         Ok(failed) => {
             say(&failed.to_string());
             deadline_power(Power::Reboot)

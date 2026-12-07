@@ -1763,7 +1763,8 @@ on FIT and UBI boards it is the records, on the raw boot partition or in UBI vol
 runkit's SYSTEM and DATA mounts make reachable before the init. On a trial boot it waits until
 `confirmS`, only then opens the store (SYSTEM, DATA and the ESP), takes its lock (waiting up to
 600 s for a confirm that holds it) and looks again: confirmed by then, it prints `{"trial":
-false, "confirmed": true}`. Otherwise it does what `fail-boot` does and reboots, which spends one
+false, "confirmed": true}`. Otherwise it does what `fail-boot` does, lets go of the store and its
+lock, and reboots, which spends one
 of the trial's tries, so a trial that never reaches the health gate falls back as a failed one
 does. A fallback it cannot record powers the device off, as the health gate's failure path does.
 A store it cannot reach, DATA or an ESP that a boot hung before mounting, is not written: it

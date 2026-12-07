@@ -39,4 +39,12 @@ start() {
 
 stop() {
     echo "VM shutting down, softlevel=$(cat /run/openrc/softlevel)" >/dev/console
+    # Whoever still has DATA's transaction lock open as the shutdown runs.
+    holders=
+    for fd in /proc/[0-9]*/fd/*; do
+        [ "$(readlink "$fd" 2>/dev/null)" = /mnt/data/meta/transaction.lock ] || continue
+        pid=${fd#/proc/}
+        holders="$holders ${pid%%/*}"
+    done
+    echo "VM transaction.lock holders:${holders:- none}" >/dev/console
 }

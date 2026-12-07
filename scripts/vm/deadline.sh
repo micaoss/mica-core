@@ -148,7 +148,7 @@ refuse() { ! grep -q -e "$2" "$1" || { echo "FAIL: present: $2"; return 1; }; }
 failed_by_the_init() {
     local log=$1
     expect "$log" 'VM deadline-alive=yes' && expect "$log" 'VM shutting down, softlevel=shutdown' &&
-        failed_at_the_deadline "$log"
+        expect "$log" 'VM transaction.lock holders: none' && failed_at_the_deadline "$log"
 }
 
 # The same, whatever ran in the default runlevel.
