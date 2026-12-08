@@ -39,20 +39,20 @@ fn artifact(bytes: &[u8]) -> Value {
     json!({"bytes": bytes.len(), "sha256": sha(bytes)})
 }
 
-/// A signed cx3576 descriptor of [`objects`], generation 2, and its key.
+/// A signed fit-rockchip descriptor of [`objects`], generation 2, and its key.
 fn descriptor() -> (String, [u8; 32], Deployment) {
     descriptor_of(2, 1)
 }
 
-/// A signed cx3576 descriptor of generation `generation` over
+/// A signed fit-rockchip descriptor of generation `generation` over
 /// [`objects_of`]`(base)`, and its key.
 fn descriptor_of(generation: u64, base: u8) -> (String, [u8; 32], Deployment) {
     let [root, support, boot, signature] = objects_of(base);
     let mut d: Value =
         serde_json::from_str(include_str!("../component-contracts/deployment.json")).unwrap();
-    d["board"] = json!("cx3576");
+    d["board"] = json!("fit-rockchip");
     d["arch"] = json!("arm64");
-    d["kernel"]["board"] = json!("cx3576");
+    d["kernel"]["board"] = json!("fit-rockchip");
     d["kernel"]["arch"] = json!("arm64");
     d["kernel"]["boot"]["format"] = json!("fit");
     d["rootfs"]["arch"] = json!("arm64");
@@ -169,7 +169,7 @@ fn acquisition<'a>(
         root: dir.path().join("updates"),
         store,
         keys,
-        board: "cx3576",
+        board: "fit-rockchip",
         arch: "arm64",
         product: "uefi-x64-dev",
         max_bytes: Some(4 << 20),
@@ -354,12 +354,12 @@ fn a_fetch_writes_into_the_volumes_smallest_first() {
     listed.sort_by_key(|bytes| (bytes.len(), sha(bytes)));
     let manifest = serde_json::to_string(&json!({"schema":"mica/catalog/v1","revision":1,
         "baseUrl":format!("{origin}/"),
-        "products":[{"product":"uefi-x64-dev","board":"cx3576",
+        "products":[{"product":"uefi-x64-dev","board":"fit-rockchip",
             "latest":{"id":"test","generation":2,"notes":"","path":"mica/uefi-x64-dev/1/index.json"}}]}))
     .unwrap();
     let release = serde_json::to_string(&json!({"schema":"mica/release/v1",
         "baseUrl":format!("{origin}/updates/"),
-        "id":"test","product":"uefi-x64-dev","board":"cx3576","generation":2,"notes":"",
+        "id":"test","product":"uefi-x64-dev","board":"fit-rockchip","generation":2,"notes":"",
         "deployment":{"path":"deployment.json","sha256":sha(envelope.as_bytes()),"bytes":envelope.len()},
         "objects": listed.iter().map(|bytes| json!({"sha256": sha(bytes), "bytes": bytes.len(),
             "path": format!("objects/{}", sha(bytes))})).collect::<Vec<_>>()}))

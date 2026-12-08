@@ -35,10 +35,15 @@ fn every_board_in_the_cases_reads_and_validates() {
 #[test]
 fn an_inconsistent_board_section_is_refused_by_name() {
     let refusals: Vec<(&str, &str, Value, &str)> = vec![
-        ("cx3576", "/boot", json!("grub"), "unknown variant"),
-        ("cx3576", "/kernel", json!("zimage"), "unknown variant"),
+        ("fit-rockchip", "/boot", json!("grub"), "unknown variant"),
         (
-            "cx3576",
+            "fit-rockchip",
+            "/kernel",
+            json!("zimage"),
+            "unknown variant",
+        ),
+        (
+            "fit-rockchip",
             "/kernel",
             json!("uki"),
             "boot backend and kernel format disagree",
@@ -56,7 +61,7 @@ fn an_inconsistent_board_section_is_refused_by_name() {
             "firmware format disagrees with the boot backend",
         ),
         (
-            "cx3576",
+            "fit-rockchip",
             "/firmware",
             json!({"format": "efi", "partition": 1, "path": "EFI/BOOT/BOOTAA64.EFI"}),
             "firmware format disagrees with the boot backend",
@@ -68,19 +73,19 @@ fn an_inconsistent_board_section_is_refused_by_name() {
             "a UEFI board carries no FIT boot records",
         ),
         (
-            "cx3576",
+            "fit-rockchip",
             "/partitions/data",
             json!(2),
             "invalid partition numbers",
         ),
         (
-            "cx3576",
+            "fit-rockchip",
             "/partitions/boot",
             json!(0),
             "invalid partition numbers",
         ),
         (
-            "cx3576",
+            "fit-rockchip",
             "/partitions/system",
             json!(129),
             "invalid partition numbers",
@@ -105,21 +110,21 @@ fn an_inconsistent_board_section_is_refused_by_name() {
         ),
         // One byte into the first record copy.
         (
-            "cx3576",
+            "fit-rockchip",
             "/firmware",
             json!({"format": "disk-range", "diskOffset": 32768, "maxBytes": 16744449}),
             "invalid loader write range",
         ),
         // Inside the primary GPT.
         (
-            "cx3576",
+            "fit-rockchip",
             "/firmware",
             json!({"format": "disk-range", "diskOffset": 512, "maxBytes": 65536}),
             "invalid loader write range",
         ),
         // Past the end of the boot partition.
         (
-            "cx3576",
+            "fit-rockchip",
             "/firmware",
             json!({"format": "disk-range", "diskOffset": 18874368, "maxBytes": 65536}),
             "invalid loader write range",
@@ -138,13 +143,13 @@ fn an_inconsistent_board_section_is_refused_by_name() {
         ),
         // A format name this device does not implement is refused, with no alias.
         (
-            "cx3576",
+            "fit-rockchip",
             "/firmware",
             json!({"format": "rockchip-loader", "diskOffset": 32768, "maxBytes": 16744448}),
             "unknown variant",
         ),
         (
-            "cx3576",
+            "fit-rockchip",
             "/records/size",
             json!(4096),
             "boot record size is not 65536",
@@ -172,7 +177,7 @@ fn an_inconsistent_board_section_is_refused_by_name() {
 
 #[test]
 fn fit_records_are_required_on_a_fit_board_and_unknown_keys_are_refused() {
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s.as_object_mut().unwrap().remove("records");
     let error = format!("{:#}", read(&s, "arm64").expect_err("no records"));
     assert!(error.contains("FIT boot records absent"), "{error}");
@@ -221,7 +226,7 @@ fn the_reserves_are_the_policy_s_or_the_defaults() {
         (4 * MIB, 2 * MIB, 8 * MIB)
     );
 
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s["reserves"] = json!({"data": 16 * MIB});
     let facts = read(&s, "arm64").unwrap();
     assert_eq!(
@@ -231,7 +236,7 @@ fn the_reserves_are_the_policy_s_or_the_defaults() {
 
     let refusals = [
         (
-            "cx3576",
+            "fit-rockchip",
             json!({"esp": 2 * MIB}),
             "ESP reserve on a board with no ESP",
         ),
@@ -289,7 +294,7 @@ fn disk(parts: &[(&str, u32, u64, u64)]) -> tempfile::TempDir {
 #[test]
 fn the_boot_partition_is_held_to_the_signed_geometry() {
     use mica_deploy::deployments::boot_partition;
-    let policy = boards::policy("cx3576");
+    let policy = boards::policy("fit-rockchip");
     let layout = policy.records.unwrap();
     let error = |parts: &[(&str, u32, u64, u64)], system: &str| {
         let dir = disk(parts);
@@ -352,7 +357,7 @@ fn the_boot_partition_is_held_to_the_signed_geometry() {
 #[test]
 fn partition_numbers_come_from_the_policy() {
     use mica_deploy::deployments::boot_partition;
-    let mut policy = boards::policy("cx3576");
+    let mut policy = boards::policy("fit-rockchip");
     policy.partitions = Some(mica_deploy::board::Partitions {
         boot: 1,
         system: 3,
@@ -408,7 +413,7 @@ fn the_watchdog_is_the_one_the_policy_names() {
         assert!(error.contains("absent or ambiguous"), "{refused}: {error}");
     }
 
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s["watchdog"] = json!({"identity": "Synopsys DesignWare Watchdog"});
     let facts = read(&s, "arm64").unwrap();
     assert_eq!(
@@ -420,7 +425,7 @@ fn the_watchdog_is_the_one_the_policy_names() {
         json!({"identity": "x".repeat(33)}),
         json!({"identity": "a\nb"}),
     ] {
-        let mut s = section("cx3576");
+        let mut s = section("fit-rockchip");
         s["watchdog"] = bad;
         let error = format!("{:#}", read(&s, "arm64").expect_err("a bad identity"));
         assert!(error.contains("invalid watchdog identity"), "{error}");
@@ -432,12 +437,12 @@ fn the_watchdog_is_the_one_the_policy_names() {
 /// a value outside the bounds is refused.
 #[test]
 fn the_watchdog_windows_are_bounded_with_defaults() {
-    let facts = read(&section("cx3576"), "arm64").unwrap();
+    let facts = read(&section("fit-rockchip"), "arm64").unwrap();
     assert_eq!(
         (facts.watchdog().handover_s(), facts.watchdog().confirm_s()),
         (120, 900)
     );
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s["watchdog"] = json!({"handoverS": 30, "confirmS": 7200});
     let facts = read(&s, "arm64").unwrap();
     assert_eq!(facts.watchdog().identity, None);
@@ -453,7 +458,7 @@ fn the_watchdog_windows_are_bounded_with_defaults() {
         (json!({"confirmS": 119}), "confirmS"),
         (json!({"confirmS": 7201}), "confirmS"),
     ] {
-        let mut s = section("cx3576");
+        let mut s = section("fit-rockchip");
         s["watchdog"] = bad;
         let error = format!("{:#}", read(&s, "arm64").expect_err(field));
         assert!(
@@ -461,7 +466,7 @@ fn the_watchdog_windows_are_bounded_with_defaults() {
             "{error}"
         );
     }
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s["watchdog"] = json!({"handoverSeconds": 120});
     assert!(read(&s, "arm64").is_err());
 }
@@ -470,7 +475,7 @@ fn the_watchdog_windows_are_bounded_with_defaults() {
 /// like any other range: the device needs no code for where a ROM looks.
 #[test]
 fn a_loader_before_the_boot_partition_is_a_declaration() {
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s["records"] = json!({"startSector": 2048, "sectors": 36800, "offsets": [16744448, 17793024], "size": 65536});
     s["firmware"] =
         json!({"format": "disk-range", "diskOffset": 32768, "maxBytes": 1048576 - 32768});
@@ -491,7 +496,7 @@ fn data_quotas_are_on_unless_the_board_turns_them_off() {
             .contains_key("dataQuotas")
     );
 
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s["dataQuotas"] = json!(false);
     let facts = read(&s, "arm64").unwrap();
     assert!(!facts.data_quotas);
@@ -510,7 +515,7 @@ fn data_quotas_are_on_unless_the_board_turns_them_off() {
 #[test]
 fn boot_trust_is_fit_unless_a_fit_board_says_none() {
     use mica_deploy::board::BootTrust;
-    let facts = read(&section("cx3576"), "arm64").unwrap();
+    let facts = read(&section("fit-rockchip"), "arm64").unwrap();
     assert_eq!(facts.boot_trust, BootTrust::Fit);
     assert!(
         !serde_json::to_value(&facts)
@@ -520,7 +525,7 @@ fn boot_trust_is_fit_unless_a_fit_board_says_none() {
             .contains_key("bootTrust")
     );
 
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s["bootTrust"] = json!("none");
     let facts = read(&s, "arm64").unwrap();
     assert_eq!(facts.boot_trust, BootTrust::None);
@@ -602,7 +607,7 @@ fn a_ubi_board_section_is_refused_by_name() {
         ),
         (
             "/records",
-            section("cx3576")["records"].clone(),
+            section("fit-rockchip")["records"].clone(),
             "a UBI board carries no GPT partitions or record geometry",
         ),
         (
@@ -639,7 +644,7 @@ fn a_ubi_board_section_is_refused_by_name() {
     );
     s["storage"] = json!("nand");
     assert!(read(&s, "armhf").is_err(), "an unknown storage is refused");
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s.as_object_mut().unwrap().remove("partitions");
     let error = format!("{:#}", read(&s, "arm64").expect_err("no partitions"));
     assert!(error.contains("GPT partitions absent"), "{error}");
@@ -654,7 +659,7 @@ fn data_format_defaults_to_how_the_image_makes_data() {
     for (board, arch) in [
         ("uefi-x64", "amd64"),
         ("uefi-arm64", "arm64"),
-        ("cx3576", "arm64"),
+        ("fit-rockchip", "arm64"),
         ("s905x5m", "arm64"),
     ] {
         let facts = read(&section(board), arch).unwrap();
@@ -664,12 +669,12 @@ fn data_format_defaults_to_how_the_image_makes_data() {
             "{board}"
         );
     }
-    let mut s = section("cx3576");
+    let mut s = section("fit-rockchip");
     s.as_object_mut().unwrap().remove("dataFormat");
-    let cx3576 = read(&s, "arm64").unwrap();
-    assert!(cx3576.data_format.is_none());
-    assert_eq!(cx3576.data_format(), DataFormat::default_for(true));
-    assert!(!cx3576.data_format().secure_erase);
+    let fit_rockchip = read(&s, "arm64").unwrap();
+    assert!(fit_rockchip.data_format.is_none());
+    assert_eq!(fit_rockchip.data_format(), DataFormat::default_for(true));
+    assert!(!fit_rockchip.data_format().secure_erase);
 
     s["dataQuotas"] = json!(false);
     let plain = read(&s, "arm64").unwrap().data_format();

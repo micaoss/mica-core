@@ -145,7 +145,7 @@ fn firmware_readback_checks_only_the_bound_loader_bytes_and_never_changes_counte
             fs::write(&file, image).unwrap();
             (
                 BootBackend::Fit {
-                    layout: boards::layout("cx3576"),
+                    layout: boards::layout("fit-rockchip"),
                     firmware: file.clone(),
                 },
                 file,

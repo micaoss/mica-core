@@ -52,7 +52,11 @@ pub(super) fn an_unconfirmed_running_trial_cannot_retire_the_other_deployment() 
                 &envelope,
                 &[public],
                 &Target {
-                    board: if kind.fit() { "cx3576" } else { "uefi-x64" },
+                    board: if kind.fit() {
+                        "fit-rockchip"
+                    } else {
+                        "uefi-x64"
+                    },
                     arch: if kind.fit() { "arm64" } else { "amd64" },
                     product: "uefi-x64-prod",
                     features: &[],
@@ -72,7 +76,11 @@ pub(super) fn an_unconfirmed_running_trial_cannot_retire_the_other_deployment() 
                 &envelope,
                 &[public],
                 &Target {
-                    board: if kind.fit() { "cx3576" } else { "uefi-x64" },
+                    board: if kind.fit() {
+                        "fit-rockchip"
+                    } else {
+                        "uefi-x64"
+                    },
                     arch: if kind.fit() { "arm64" } else { "amd64" },
                     product: "uefi-x64-dev",
                     features: &[],

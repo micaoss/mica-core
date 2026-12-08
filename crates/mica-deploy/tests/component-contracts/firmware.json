@@ -42,16 +42,16 @@
       }
     },
     {
-      "envelope": "{\"schema\":\"mica/update-envelope/v1\",\"keyId\":\"f9534d95ea93b8e5604c955799120d5ce580d63ef0273978a0aabbec7066fe19\",\"payload\":\"eyJhcmNoIjoiYXJtNjQiLCJhcnRpZmFjdCI6eyJieXRlcyI6MTA0ODU3Niwic2hhMjU2IjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJib2FyZCI6ImN4MzU3NiIsImdlbmVyYXRpb24iOjEsImlkIjoiMDNiZjhmZTQwZjkwYzZkMTFhYWVkMjA2NDM2ZTNhYjJlM2VkZGNhMGJmNzViMWIwZjU4M2JhYzJkMzkzZmU2MiIsInNjaGVtYSI6Im1pY2EvZmlybXdhcmUvdjEiLCJ0YXJnZXQiOnsiZGlza09mZnNldCI6MzI3NjgsImZvcm1hdCI6ImRpc2stcmFuZ2UiLCJtYXhCeXRlcyI6MTY3NDQ0NDh9LCJ2ZXJzaW9uIjoiZmlybXdhcmUtMSJ9\",\"signature\":\"13taEBLx++QNHMg8/XAqaXOGGwDEW16+6YbrDOOsiICXwLjEsxlL63cgr8eb3Ic8fpvkbgvIpi9Q4KwDYsBsAg==\"}",
+      "envelope": "{\"schema\":\"mica/update-envelope/v1\",\"keyId\":\"f9534d95ea93b8e5604c955799120d5ce580d63ef0273978a0aabbec7066fe19\",\"payload\":\"eyJhcmNoIjoiYXJtNjQiLCJhcnRpZmFjdCI6eyJieXRlcyI6MTA0ODU3Niwic2hhMjU2IjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJib2FyZCI6ImZpdC1yb2NrY2hpcCIsImdlbmVyYXRpb24iOjEsImlkIjoiYWU4ZjI3MDlmZTMwZWMyNWU1YmMwYjdhMjdkNTdiN2Y5MzBhMTE0MmFmMjZiOWFhMjc2NTdjNzdlOGM4OWFmNiIsInNjaGVtYSI6Im1pY2EvZmlybXdhcmUvdjEiLCJ0YXJnZXQiOnsiZGlza09mZnNldCI6MzI3NjgsImZvcm1hdCI6ImRpc2stcmFuZ2UiLCJtYXhCeXRlcyI6MTY3NDQ0NDh9LCJ2ZXJzaW9uIjoiZmlybXdhcmUtMSJ9\",\"signature\":\"aAHeAGTbG44VbAIX4E1gYlBSf1PX3rIhcE1PQ4vyfG+TlPiogDw00aa0mB986LrxY5pAWGN/RDiA18PAcwK+AA==\"}",
       "manifest": {
         "arch": "arm64",
         "artifact": {
           "bytes": 1048576,
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "board": "cx3576",
+        "board": "fit-rockchip",
         "generation": 1,
-        "id": "03bf8fe40f90c6d11aaed206436e3ab2e3eddca0bf75b1b0f583bac2d393fe62",
+        "id": "ae8f2709fe30ec25e5bc0b7a27d57b7f930a1142af26b9aa27657c77e8c89af6",
         "schema": "mica/firmware/v1",
         "target": {
           "diskOffset": 32768,

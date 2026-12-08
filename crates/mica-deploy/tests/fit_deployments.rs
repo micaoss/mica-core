@@ -34,7 +34,11 @@ fn fixture() -> (TempDir, DeploymentStore, BootReceipt, PathBuf) {
             tries_left: None,
         },
     ];
-    for (slot, offset) in boards::layout("cx3576").offsets().into_iter().enumerate() {
+    for (slot, offset) in boards::layout("fit-rockchip")
+        .offsets()
+        .into_iter()
+        .enumerate()
+    {
         file.seek(SeekFrom::Start(offset)).unwrap();
         file.write_all(&encode(&records, slot as u8).unwrap())
             .unwrap();
@@ -43,7 +47,7 @@ fn fixture() -> (TempDir, DeploymentStore, BootReceipt, PathBuf) {
     let store = DeploymentStore::new(
         dir.path().join("system"),
         BootBackend::Fit {
-            layout: boards::layout("cx3576"),
+            layout: boards::layout("fit-rockchip"),
             firmware: firmware.clone(),
         },
         dir.path().join("meta"),
@@ -71,7 +75,7 @@ fn fit_content_failure_retires_only_an_uncounted_boot_with_a_fallback() {
             .unwrap()
     );
     assert_eq!(
-        Environment::load(&firmware, boards::layout("cx3576"))
+        Environment::load(&firmware, boards::layout("fit-rockchip"))
             .unwrap()
             .records[0]
             .tries_left,
@@ -83,7 +87,7 @@ fn fit_content_failure_retires_only_an_uncounted_boot_with_a_fallback() {
             .retire_failed_confirmed(&receipt.deployment_id)
             .unwrap()
     );
-    let env = Environment::load(&firmware, boards::layout("cx3576")).unwrap();
+    let env = Environment::load(&firmware, boards::layout("fit-rockchip")).unwrap();
     assert_eq!(env.records[0].tries_left, Some(0));
     assert_eq!(env.records[1].tries_left, None);
     assert!(store.retire_failed_confirmed(&"b".repeat(64)).is_err());
@@ -97,20 +101,20 @@ fn fit_confirmation_and_rollback_preserve_the_loader_and_fallback_counter() {
     assert_eq!(state.current.as_ref(), Some(&receipt.deployment_id));
     assert_eq!(state.fallback, Some("b".repeat(64)));
     assert!(
-        Environment::load(&firmware, boards::layout("cx3576"))
+        Environment::load(&firmware, boards::layout("fit-rockchip"))
             .unwrap()
             .records[0]
             .tries_left
             .is_none()
     );
     store.rollback(&receipt).unwrap();
-    let env = Environment::load(&firmware, boards::layout("cx3576")).unwrap();
+    let env = Environment::load(&firmware, boards::layout("fit-rockchip")).unwrap();
     assert_eq!(env.records[0].tries_left, Some(0));
     assert_eq!(env.records[1].tries_left, None);
     assert!(store.rollback(&receipt).is_err());
     assert_eq!(
-        before[..boards::layout("cx3576").offsets()[0] as usize],
-        fs::read(&firmware).unwrap()[..boards::layout("cx3576").offsets()[0] as usize]
+        before[..boards::layout("fit-rockchip").offsets()[0] as usize],
+        fs::read(&firmware).unwrap()[..boards::layout("fit-rockchip").offsets()[0] as usize]
     );
 }
 
@@ -120,12 +124,12 @@ fn fit_confirmation_requires_the_running_kernel_and_consumed_attempt() {
     receipt.kernel_id = "e".repeat(64);
     assert!(store.confirm(&receipt).is_err());
     receipt.kernel_id = "c".repeat(64);
-    let mut env = Environment::load(&firmware, boards::layout("cx3576")).unwrap();
+    let mut env = Environment::load(&firmware, boards::layout("fit-rockchip")).unwrap();
     env.records[0].tries_left = Some(3);
     env.save(&firmware).unwrap();
     assert!(store.confirm(&receipt).is_err());
     assert_eq!(
-        Environment::load(&firmware, boards::layout("cx3576"))
+        Environment::load(&firmware, boards::layout("fit-rockchip"))
             .unwrap()
             .records[0]
             .tries_left,
@@ -144,7 +148,7 @@ fn fit_confirmation_reconciles_data_failure_without_refilling_attempts() {
             .is::<SharedDataFailure>()
     );
     assert_eq!(
-        Environment::load(&firmware, boards::layout("cx3576"))
+        Environment::load(&firmware, boards::layout("fit-rockchip"))
             .unwrap()
             .records[0]
             .tries_left,

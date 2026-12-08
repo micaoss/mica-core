@@ -106,7 +106,7 @@ fn store(root: &Path, kind: Kind) -> DeploymentStore {
         root.join("store/system"),
         match kind {
             Kind::Fit => BootBackend::Fit {
-                layout: boards::layout("cx3576"),
+                layout: boards::layout("fit-rockchip"),
                 firmware: root.join("store/firmware.img"),
             },
             Kind::Uefi => BootBackend::Uefi {
@@ -192,9 +192,9 @@ fn seed(root: &Path, kind: Kind, operation: &str) {
             serde_json::from_slice(include_bytes!("../component-contracts/deployment.json"))
                 .unwrap();
         if kind.fit() {
-            d["board"] = json!("cx3576");
+            d["board"] = json!("fit-rockchip");
             d["arch"] = json!("arm64");
-            d["kernel"]["board"] = json!("cx3576");
+            d["kernel"]["board"] = json!("fit-rockchip");
             d["kernel"]["arch"] = json!("arm64");
             d["kernel"]["boot"]["format"] = json!("fit");
             d["rootfs"]["arch"] = json!("arm64");
@@ -327,7 +327,11 @@ fn seed(root: &Path, kind: Kind, operation: &str) {
     } else if kind.fit() {
         let mut file = fs::File::create(root.join("store/firmware.img")).unwrap();
         file.set_len(18 * 1048576 - 32768).unwrap();
-        for (i, offset) in boards::layout("cx3576").offsets().into_iter().enumerate() {
+        for (i, offset) in boards::layout("fit-rockchip")
+            .offsets()
+            .into_iter()
+            .enumerate()
+        {
             file.seek(SeekFrom::Start(offset)).unwrap();
             file.write_all(&encode(&records, i as u8).unwrap()).unwrap();
         }
@@ -379,7 +383,11 @@ fn seed(root: &Path, kind: Kind, operation: &str) {
                 &envelopes[2],
                 &[public],
                 &Target {
-                    board: if kind.fit() { "cx3576" } else { "uefi-x64" },
+                    board: if kind.fit() {
+                        "fit-rockchip"
+                    } else {
+                        "uefi-x64"
+                    },
                     arch: if kind.fit() { "arm64" } else { "amd64" },
                     product: "uefi-x64-dev",
                     features: &[],
@@ -639,7 +647,11 @@ fn run_operation(root: &Path, kind: Kind, operation: &str) {
                     &fs::read(root.join("candidate.json")).unwrap(),
                     &[public],
                     &Target {
-                        board: if kind.fit() { "cx3576" } else { "uefi-x64" },
+                        board: if kind.fit() {
+                            "fit-rockchip"
+                        } else {
+                            "uefi-x64"
+                        },
                         arch: if kind.fit() { "arm64" } else { "amd64" },
                         product: "uefi-x64-dev",
                         features: &[],
@@ -657,7 +669,11 @@ fn run_operation(root: &Path, kind: Kind, operation: &str) {
                     &fs::read(root.join("candidate.json")).unwrap(),
                     &[public],
                     &Target {
-                        board: if kind.fit() { "cx3576" } else { "uefi-x64" },
+                        board: if kind.fit() {
+                            "fit-rockchip"
+                        } else {
+                            "uefi-x64"
+                        },
                         arch: if kind.fit() { "arm64" } else { "amd64" },
                         product: "uefi-x64-dev",
                         features: &[],
@@ -705,7 +721,7 @@ fn run_operation(root: &Path, kind: Kind, operation: &str) {
                 root: workspace,
                 store: &store,
                 keys: &keys,
-                board: "cx3576",
+                board: "fit-rockchip",
                 arch: "arm64",
                 product: "uefi-x64-dev",
                 max_bytes: Some(1 << 26),
@@ -877,7 +893,7 @@ fn validate(root: &Path, kind: Kind) {
     }
     if let BootBackend::Fit { firmware, .. } = &store.boot {
         let bytes = fs::read(firmware).unwrap();
-        for offset in boards::layout("cx3576").offsets() {
+        for offset in boards::layout("fit-rockchip").offsets() {
             // Either CRC-valid redundant copy must refer only to complete
             // deployments, even if a later read loses the newest copy.
             let mut isolated = tempfile::NamedTempFile::new().unwrap();
@@ -888,9 +904,10 @@ fn validate(root: &Path, kind: Kind) {
                     &bytes[offset as usize..offset as usize + mica_deploy::fit_env::ENV_SIZE],
                 )
                 .unwrap();
-            if let Ok(environment) =
-                mica_deploy::fit_env::Environment::load(isolated.path(), boards::layout("cx3576"))
-            {
+            if let Ok(environment) = mica_deploy::fit_env::Environment::load(
+                isolated.path(),
+                boards::layout("fit-rockchip"),
+            ) {
                 let records = environment.records;
                 for record in records {
                     if !entries.iter().any(|entry| entry.id == record.id) {

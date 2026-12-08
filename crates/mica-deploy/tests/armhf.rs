@@ -23,7 +23,8 @@ fn canonical(value: &Value) -> Vec<u8> {
 #[test]
 fn an_armhf_board_policy_validates() {
     let facts: BoardFacts =
-        serde_json::from_value(serde_json::to_value(boards::policy("cx3576")).unwrap()).unwrap();
+        serde_json::from_value(serde_json::to_value(boards::policy("fit-rockchip")).unwrap())
+            .unwrap();
     facts.validate("armhf").unwrap();
 }
 

@@ -229,7 +229,11 @@ pub(super) fn invalid_update_preserves_both_installed_deployments() {
                     &envelope,
                     &[public],
                     &Target {
-                        board: if kind.fit() { "cx3576" } else { "uefi-x64" },
+                        board: if kind.fit() {
+                            "fit-rockchip"
+                        } else {
+                            "uefi-x64"
+                        },
                         arch: if kind.fit() { "arm64" } else { "amd64" },
                         product: "uefi-x64-dev",
                         features: &[],
@@ -270,7 +274,11 @@ pub(super) fn install_requires_the_confirmed_running_receipt_and_reconciles_acti
                 &envelope,
                 &[public],
                 &Target {
-                    board: if kind.fit() { "cx3576" } else { "uefi-x64" },
+                    board: if kind.fit() {
+                        "fit-rockchip"
+                    } else {
+                        "uefi-x64"
+                    },
                     arch: if kind.fit() { "arm64" } else { "amd64" },
                     product: "uefi-x64-dev",
                     features: &[],
@@ -379,7 +387,7 @@ pub(super) fn ubi_installation_keeps_the_reserve_in_free_erase_blocks() {
             &fs::read(root.path().join("candidate.json")).unwrap(),
             &[public],
             &Target {
-                board: "cx3576",
+                board: "fit-rockchip",
                 arch: "arm64",
                 product: "uefi-x64-dev",
                 features: &[],
@@ -593,7 +601,11 @@ pub(super) fn a_system_update_with_a_new_kernel_waits_for_its_extensions() {
             serde_json::from_slice(&fs::read(root.path().join("current-receipt.json")).unwrap())
                 .unwrap();
         let target = Target {
-            board: if kind.fit() { "cx3576" } else { "uefi-x64" },
+            board: if kind.fit() {
+                "fit-rockchip"
+            } else {
+                "uefi-x64"
+            },
             arch: if kind.fit() { "arm64" } else { "amd64" },
             product: "uefi-x64-dev",
             features: &[],

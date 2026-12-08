@@ -67,7 +67,7 @@
     }
   ],
   "boardPolicies": {
-    "cx3576": {
+    "fit-rockchip": {
       "arch": "arm64",
       "board": {
         "boot": "uboot-fit",
@@ -399,7 +399,7 @@
       "name": "wrong-board",
       "pointer": "/board",
       "refusal": "component target mismatch",
-      "value": "cx3576"
+      "value": "fit-rockchip"
     },
     {
       "alsoRefusedBy": true,

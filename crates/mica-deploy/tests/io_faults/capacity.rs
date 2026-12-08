@@ -46,7 +46,7 @@ pub(super) fn replacement_capacity_uses_reclaimed_blocks_without_a_third_version
                 &envelope,
                 &[public],
                 &Target {
-                    board: "cx3576",
+                    board: "fit-rockchip",
                     arch: "arm64",
                     product: "uefi-x64-dev",
                     features: &[],

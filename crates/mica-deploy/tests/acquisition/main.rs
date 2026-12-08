@@ -161,7 +161,7 @@ fn interrupted_corrupt_oversized_and_foreign_archives_cannot_become_ready() {
             store: &store,
             keys: &keys,
             board: if case == "board" {
-                "cx3576"
+                "fit-rockchip"
             } else {
                 "uefi-x64"
             },
